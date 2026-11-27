@@ -102,13 +102,30 @@ async function handleExport(msg) {
   if (!Number.isFinite(scale) || scale <= 0 || scale > 64) return fail("Ungültiger Skalierungsfaktor.", "badScale");
   const target = getTarget();
   if (!target || target.id !== msg.id) return fail("Die Auswahl hat sich geändert. Bitte erneut exportieren.", "selectionChanged");
+  const hidden = msg.hideGuides ? hideGuides(target) : [];
   try {
     // "pdf": Vektor-PDF (RGB) aus Penpot, die Oberflaeche rechnet es nach CMYK um
     const bytes = await target.export(msg.format === "pdf" ? { type: "pdf" } : { type: "png", scale });
     penpot.ui.sendMessage({ type: "export-result", reqId, bytes });
   } catch (e) {
     fail(errText(e));
+  } finally {
+    for (const s of hidden) { try { s.hidden = false; } catch { /* Ebene weg */ } }
   }
+}
+
+// ponytail: Erkennung nur über den Ebenennamen, reicht für Vorlagen mit benannten Hilfsebenen
+const GUIDE_NAME = /^(beschnitt|beschnittzugabe|sicherheitsabstand|hilfslinien?|bleed|safe ?area|safety ?margin|guides?)$/i;
+function hideGuides(root) {
+  const out = [];
+  const walk = (s) => {
+    for (const c of s.children || []) {
+      if (!c.hidden && GUIDE_NAME.test(String(c.name || "").trim())) { c.hidden = true; out.push(c); }
+      else walk(c);
+    }
+  };
+  try { walk(root); } catch { /* keine Kinder lesbar */ }
+  return out;
 }
 
 // Schreibt nur Plugin-Daten, am Design aendert sich nichts

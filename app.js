@@ -24,7 +24,7 @@ setTheme(new URLSearchParams(location.search).get("theme"));
 
 // ---------- Einstellungen ----------
 const DEFAULTS = {
-  intent: 1, bpc: true, kOnly: true, paper: false, unit: "mm", wholeBoard: true,
+  intent: 1, bpc: true, kOnly: true, hideGuides: true, paper: false, unit: "mm", wholeBoard: true,
   bleed: { t: 3 / 25.4, b: 3 / 25.4, l: 3 / 25.4, r: 3 / 25.4 }, cropMarks: true,
   overlay: "none", overlayColor: "#00ff66", tolerance: 4, tacLimit: 300,
   dpi: 300, scaleFactor: 1, fmtVec: true, fmtPdf: false, fmtTiff: false, profileKey: "",
@@ -127,7 +127,7 @@ function setProfile(bytes, fileName) {
 
 // ---------- Pro Board speichern (Plugin-Daten am Board in der Penpot-Datei) ----------
 const SCHEMA = 1;
-const BOARD_KEYS = ["intent", "bpc", "kOnly", "paper", "unit", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtVec", "fmtPdf", "fmtTiff", "fit", "boardBleedOn", "boardBleedCrop"];
+const BOARD_KEYS = ["intent", "bpc", "kOnly", "hideGuides", "paper", "unit", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtVec", "fmtPdf", "fmtTiff", "fit", "boardBleedOn", "boardBleedCrop"];
 let boardId = null, boardName = "", boardHasData = false, boardLoading = false, sizeCustom = false;
 let boardMode = "default"; // default | loaded | saved | reset | error
 let boardError = "";
@@ -1142,7 +1142,7 @@ function requestExport(id, scale, format = "png") {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { pendingExports.delete(reqId); reject(new Error(t("export.err.timeout"))); }, EXPORT_TIMEOUT);
     pendingExports.set(reqId, { resolve, reject, timer });
-    send({ type: "export", reqId, id, scale, format });
+    send({ type: "export", reqId, id, scale, format, hideGuides: settings.hideGuides !== false });
   });
 }
 
@@ -1289,7 +1289,7 @@ async function doExport() {
 // ---------- Bedienelemente ----------
 function bindUI() {
   buildProfileSelect();
-  const simple = ["intent", "bpc", "kOnly", "paper", "wholeBoard", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtVec", "fmtPdf", "fmtTiff", "unit", "fit", "boardBleedOn", "boardBleedCrop"];
+  const simple = ["intent", "bpc", "kOnly", "hideGuides", "paper", "wholeBoard", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtVec", "fmtPdf", "fmtTiff", "unit", "fit", "boardBleedOn", "boardBleedCrop"];
   const numeric = new Set(["intent", "tolerance", "tacLimit", "dpi", "scaleFactor"]);
   for (const key of simple) {
     const e = $(key);
