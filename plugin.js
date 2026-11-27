@@ -1,4 +1,4 @@
-// Laeuft in der Penpot-Sandbox: liefert Auswahl, Farben und PNG-Exporte an die Oberflaeche.
+// Laeuft in der Penpot-Sandbox: liefert Auswahl, Farben sowie PNG- und PDF-Exporte an die Oberflaeche.
 const ROOT_ID = "00000000-0000-0000-0000-000000000000";
 const PREVIEW_MAX = 1400; // laengste Kante der Vorschau in Pixeln
 const HIRES_MAX = 4096; // Obergrenze fuer die grosse Ansicht
@@ -103,7 +103,8 @@ async function handleExport(msg) {
   const target = getTarget();
   if (!target || target.id !== msg.id) return fail("Die Auswahl hat sich geändert. Bitte erneut exportieren.", "selectionChanged");
   try {
-    const bytes = await target.export({ type: "png", scale });
+    // "pdf": Vektor-PDF (RGB) aus Penpot, die Oberflaeche rechnet es nach CMYK um
+    const bytes = await target.export(msg.format === "pdf" ? { type: "pdf" } : { type: "png", scale });
     penpot.ui.sendMessage({ type: "export-result", reqId, bytes });
   } catch (e) {
     fail(errText(e));

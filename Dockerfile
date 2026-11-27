@@ -57,7 +57,7 @@ server {
 }
 EOF
 
-COPY manifest.json plugin.js index.html app.js export.js i18n.js icon.svg /usr/share/nginx/html/
+COPY manifest.json plugin.js index.html app.js export.js pdf-vector.js i18n.js icon.svg /usr/share/nginx/html/
 COPY lib/ /usr/share/nginx/html/lib/
 COPY profiles/ /usr/share/nginx/html/profiles/
 

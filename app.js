@@ -1,6 +1,7 @@
-// Plugin-Oberflaeche: Softproof, Overrides, Warnungen und Export als CMYK-PDF/TIFF.
+// Plugin-Oberflaeche: Softproof, Overrides, Warnungen und Export als CMYK-PDF (Vektor oder Pixel) und TIFF.
 import { instantiate } from "./lib/lcms.js";
 import * as X from "./export.js";
+import * as V from "./pdf-vector.js";
 import { t, lang, locale, setLang, applyI18n } from "./i18n.js";
 
 const FLAG_BPC = 0x2000;
@@ -26,7 +27,7 @@ const DEFAULTS = {
   intent: 1, bpc: true, kOnly: true, paper: false, unit: "mm", wholeBoard: true,
   bleed: { t: 3 / 25.4, b: 3 / 25.4, l: 3 / 25.4, r: 3 / 25.4 }, cropMarks: true,
   overlay: "none", overlayColor: "#00ff66", tolerance: 4, tacLimit: 300,
-  dpi: 300, scaleFactor: 1, fmtPdf: true, fmtTiff: false, profileKey: "",
+  dpi: 300, scaleFactor: 1, fmtVec: true, fmtPdf: false, fmtTiff: false, profileKey: "",
   fit: "contain", boardBleedOn: false, boardBleed: 3 / 25.4, boardBleedCrop: false,
 };
 const settings = { ...DEFAULTS, ...readStored() };
@@ -126,7 +127,7 @@ function setProfile(bytes, fileName) {
 
 // ---------- Pro Board speichern (Plugin-Daten am Board in der Penpot-Datei) ----------
 const SCHEMA = 1;
-const BOARD_KEYS = ["intent", "bpc", "kOnly", "paper", "unit", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtPdf", "fmtTiff", "fit", "boardBleedOn", "boardBleedCrop"];
+const BOARD_KEYS = ["intent", "bpc", "kOnly", "paper", "unit", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtVec", "fmtPdf", "fmtTiff", "fit", "boardBleedOn", "boardBleedCrop"];
 let boardId = null, boardName = "", boardHasData = false, boardLoading = false, sizeCustom = false;
 let boardMode = "default"; // default | loaded | saved | reset | error
 let boardError = "";
@@ -1126,22 +1127,22 @@ function updateInfo() {
 function updateExportButton() {
   const plan = outputPlan();
   const ok = !exporting && lcms && xf && target && plan && plan.px <= MAX_OUT_PX && plan.fullW <= MAX_SIDE && plan.fullH <= MAX_SIDE &&
-    (settings.fmtPdf || settings.fmtTiff);
+    (settings.fmtVec || settings.fmtPdf || settings.fmtTiff);
   $("exportBtn").disabled = !ok;
   let why = "";
   if (!target) why = t("export.why.noSelection");
   else if (!xf) why = t("export.why.noProfile");
-  else if (!settings.fmtPdf && !settings.fmtTiff) why = t("export.why.noFormat");
+  else if (!settings.fmtVec && !settings.fmtPdf && !settings.fmtTiff) why = t("export.why.noFormat");
   $("exportBtn").title = why;
 }
 
 // ---------- Export ----------
-function requestExport(id, scale) {
+function requestExport(id, scale, format = "png") {
   const reqId = ++reqSeq;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { pendingExports.delete(reqId); reject(new Error(t("export.err.timeout"))); }, EXPORT_TIMEOUT);
     pendingExports.set(reqId, { resolve, reject, timer });
-    send({ type: "export", reqId, id, scale });
+    send({ type: "export", reqId, id, scale, format });
   });
 }
 
@@ -1159,6 +1160,34 @@ function download(blob, name) {
   return url;
 }
 
+// Vektor-PDF: Penpot liefert ein RGB-PDF, pdf-vector.js schreibt die Farben auf CMYK um
+async function exportVector(target, prof) {
+  setStatus(t("export.status.vecRender", { name: target.name }));
+  let bytes;
+  try { bytes = await requestExport(target.id, 1, "pdf"); } catch (e) { return { ok: false, reason: "penpot", detail: e.message || String(e) }; }
+  setStatus(t("export.status.vecConvert"));
+  const fs = finalSize();
+  const pt = (inch) => (inch || 0) * 72;
+  const layout = boardBleedActive()
+    ? { mode: "board", boardBleed: pt(settings.boardBleed), crop: settings.boardBleedCrop, cropMarks: settings.cropMarks }
+    : { mode: "fit", trimW: pt(fs.w), trimH: pt(fs.h), fit: settings.fit, cropMarks: settings.cropMarks, bleed: Object.fromEntries(["t", "r", "b", "l"].map((k) => [k, pt(settings.bleed[k])])) };
+  return V.convertPdf(bytes, {
+    lcms, srgb, dst: prof.handle, icc: prof.bytes, iccName: prof.name, intent: settings.intent, bpc: settings.bpc,
+    neutralK: settings.kOnly === true, overrides: overrideMap(), layout, title: target.name, decodeImage: V.browserDecodeImage,
+  });
+}
+
+function showDone(links, notes) {
+  // Sichtbare Links als Rueckfall, falls der automatische Download blockiert wurde
+  const st = $("status");
+  st.textContent = [t("export.done"), ...new Set(notes), t("export.fallbackDownload") + " "].join(" ");
+  st.className = "status ok";
+  links.forEach(([url, name], i) => {
+    if (i) st.append(", ");
+    st.append(el("a", { href: url, download: name }, name));
+  });
+}
+
 async function doExport() {
   const plan = outputPlan();
   if (!plan || !xf || !target || exporting) return;
@@ -1172,6 +1201,23 @@ async function doExport() {
   const prof = profile;
   try {
     const { trimW, trimH, b, fullW, fullH, dpi, inBoard, bbPx } = plan;
+    const base = safeName(exportTarget.name);
+    const links = [];
+    let rasterPdf = settings.fmtPdf;
+    if (settings.fmtVec) {
+      const r = await exportVector(exportTarget, prof);
+      if (r.ok) {
+        links.push([download(r.blob, `${base}_cmyk_vektor.pdf`), `${base}_cmyk_vektor.pdf`]);
+        for (const n of r.notes) notes.push(t("vec.note." + n));
+        if (!inBoard) { const n = fitNote(plan); if (n) notes.push(n); }
+      } else {
+        console.warn("Vektor-PDF:", r.reason, r.detail);
+        const why = t("vec.why." + r.reason);
+        notes.push(t("vec.fallback", { reason: why.startsWith("vec.why.") ? t("vec.why.error") : why }));
+        rasterPdf = true;
+      }
+    }
+    if (!rasterPdf && !settings.fmtTiff) return showDone(links, notes);
     // Board-Modus: das Board deckt Endformat + 2x bbPx ab und wird unveraendert skaliert.
     // Sonst wird es ins Endformat eingepasst bzw. beschnitten und der Beschnitt gespiegelt.
     const boardW = trimW + 2 * bbPx, boardH = trimH + 2 * bbPx;
@@ -1221,9 +1267,7 @@ async function doExport() {
     rgba = null;
     if (!inBoard) X.mirrorBleed(cmyk, fullW, fullH, 4, b);
 
-    const base = safeName(exportTarget.name);
-    const links = [];
-    if (settings.fmtPdf) {
+    if (rasterPdf) {
       setStatus(t("export.status.pdf"));
       const pdf = await X.buildPdf({ cmyk, width: fullW, height: fullH, dpi, bleed: b, cropMarks: settings.cropMarks, icc: prof.bytes, iccName: prof.name, title: exportTarget.name });
       links.push([download(pdf, `${base}_cmyk.pdf`), `${base}_cmyk.pdf`]);
@@ -1233,14 +1277,7 @@ async function doExport() {
       const tif = X.buildTiff({ cmyk, width: fullW, height: fullH, dpi, icc: prof.bytes });
       links.push([download(tif, `${base}_cmyk.tif`), `${base}_cmyk.tif`]);
     }
-    // Sichtbare Links als Rueckfall, falls der automatische Download blockiert wurde
-    const st = $("status");
-    st.textContent = [t("export.done"), ...notes, t("export.fallbackDownload") + " "].join(" ");
-    st.className = "status ok";
-    links.forEach(([url, name], i) => {
-      if (i) st.append(", ");
-      st.append(el("a", { href: url, download: name }, name));
-    });
+    showDone(links, notes);
   } catch (e) {
     setStatus(t("export.failed", { error: e.message || e }), "bad");
   } finally {
@@ -1252,7 +1289,7 @@ async function doExport() {
 // ---------- Bedienelemente ----------
 function bindUI() {
   buildProfileSelect();
-  const simple = ["intent", "bpc", "kOnly", "paper", "wholeBoard", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtPdf", "fmtTiff", "unit", "fit", "boardBleedOn", "boardBleedCrop"];
+  const simple = ["intent", "bpc", "kOnly", "paper", "wholeBoard", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtVec", "fmtPdf", "fmtTiff", "unit", "fit", "boardBleedOn", "boardBleedCrop"];
   const numeric = new Set(["intent", "tolerance", "tacLimit", "dpi", "scaleFactor"]);
   for (const key of simple) {
     const e = $(key);
@@ -1276,7 +1313,7 @@ function bindUI() {
       }
       if (key === "tolerance") renderOverrides();
       updateInfo();
-      if (!["dpi", "scaleFactor", "fmtPdf", "fmtTiff", "cropMarks", "fit"].includes(key)) schedulePreview();
+      if (!["dpi", "scaleFactor", "fmtVec", "fmtPdf", "fmtTiff", "cropMarks", "fit"].includes(key)) schedulePreview();
     });
   }
 
