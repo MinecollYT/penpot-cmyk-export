@@ -94,12 +94,65 @@ export function applyOverrides(rgba, width, height, dst, map, dstOffset) {
 }
 
 /**
+ * Tabelle Grauwert (R=G=B, 0..255) -> K (0..255) fuer "Schwarz und Grau nur auf K".
+ * Misst L* von C0 M0 Y0 Kk im Profil und waehlt je Grauwert das K, dessen L* der sRGB-Helligkeit entspricht,
+ * skaliert auf den Umfang Papierweiss bis K100 (#000000 -> K100, #FFFFFF -> K0).
+ */
+export function buildKLut(lcms, profile) {
+  const lab = lcms.cmsCreateLab4Profile(0);
+  if (!lab) return null;
+  const xf = lcms.cmsCreateTransform(profile, lcms.cmsFormatterForColorspaceOfProfile(profile, 1, 0),
+    lab, lcms.cmsFormatterForColorspaceOfProfile(lab, 4, 1), 1, 0);
+  if (!xf) { lcms.cmsCloseProfile(lab); return null; }
+  const inp = new Uint8Array(256 * 4);
+  for (let k = 0; k < 256; k++) inp[k * 4 + 3] = k;
+  const out = lcms.cmsDoTransform(xf, inp, 256);
+  lcms.cmsDeleteTransform(xf);
+  lcms.cmsCloseProfile(lab);
+  const Lk = new Float64Array(256); // L*(K), monoton fallend erzwungen
+  for (let k = 0; k < 256; k++) Lk[k] = k ? Math.min(Lk[k - 1], out[k * 3]) : out[0];
+  const Lw = Lk[0], Lb = Lk[255];
+  const lut = new Uint8Array(256);
+  for (let v = 0; v < 256; v++) {
+    const c = v / 255, y = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    const Ls = y > 216 / 24389 ? 116 * Math.cbrt(y) - 16 : (24389 / 27) * y; // sRGB L* 0..100
+    const Lt = Lb + (Ls / 100) * (Lw - Lb);
+    let k = 0;
+    while (k < 255 && Lk[k + 1] >= Lt) k++;
+    const a = k < 255 && Lk[k] !== Lk[k + 1] ? (Lk[k] - Lt) / (Lk[k] - Lk[k + 1]) : 0;
+    lut[v] = Math.round(Math.min(255, k + Math.max(0, Math.min(1, a))));
+  }
+  lut[0] = 255;
+  lut[255] = 0;
+  return lut;
+}
+
+/**
+ * Neutrale Pixel (R=G=B) bekommen C=M=Y=0 und K aus kLut. Kantenpixel zwischen Schwarz und Weiss sind ebenfalls neutral.
+ * Rueckgabe: Maske fuer blendEdges, 1 = Schwarz (#000000, Mischpartner fuer bunte Kanten), 3 = sonstiges Grau.
+ */
+export function applyKOnly(rgba, width, height, dst, kLut, dstOffset) {
+  const off = dstOffset || ((y) => y * width * 4);
+  const mask = new Uint8Array(width * height);
+  for (let y = 0, p = 0, s = 0; y < height; y++) {
+    let d = off(y);
+    for (let x = 0; x < width; x++, p++, s += 4, d += 4) {
+      const r = rgba[s];
+      if (r === rgba[s + 1] && r === rgba[s + 2]) { dst[d] = dst[d + 1] = dst[d + 2] = 0; dst[d + 3] = kLut[r]; mask[p] = r ? 3 : 1; }
+    }
+  }
+  return mask;
+}
+
+/**
  * Kantenpixel korrigierter Farben: Ein Pixel P, das nicht exakt eine Override-Farbe O ist, aber auf der Mischlinie
  * zwischen O und der Farbe B eines seiner 8 Nachbarn liegt (P = a*O + (1-a)*B, 0 < a < 1, Abweichung je Kanal <= 3),
  * ist ein kantengeglaetteter Mischpixel. Sein CMYK-Wert wird zu a*CMYK(O) + (1-a)*CMYK(B) gesetzt.
  * Rueckgabe: Maske je Pixel, 0 = unveraendert, 1 = gemischt, 2 = gemischt mit einer als "fixedKeys" markierten Farbe.
+ * kMode (Schwarz nur K): auch fast reine O-Pixel mischen (a bis 1) und den Nachbarn mit dem kleinsten O-Anteil waehlen,
+ * damit duenne Striche den reinen Hintergrund statt eines anderen Kantenpixels als Partner bekommen.
  */
-export function blendEdges(rgba, width, height, dst, map, ovMask, dstOffset, fixedKeys) {
+export function blendEdges(rgba, width, height, dst, map, ovMask, dstOffset, fixedKeys, kMode = false) {
   if (!map || map.size === 0 || !ovMask) return null;
   const off = dstOffset || ((y) => y * width * 4);
   const ovs = [...map].map(([k, cmyk]) => ({ k, r: k >> 16, g: (k >> 8) & 255, b: k & 255, cmyk, fixed: fixedKeys ? fixedKeys.has(k) : true }));
@@ -111,7 +164,7 @@ export function blendEdges(rgba, width, height, dst, map, ovMask, dstOffset, fix
       const p = y * width + x;
       if (ovMask[p]) continue;
       const s = p * 4, r = rgba[s], g = rgba[s + 1], b = rgba[s + 2];
-      let best = null, bestErr = Infinity;
+      let best = null, bestErr = kMode ? 0 : Infinity;
       for (let dy = -1; dy <= 1; dy++) {
         const yy = y + dy;
         if (yy < 0 || yy >= height) continue;
@@ -126,9 +179,9 @@ export function blendEdges(rgba, width, height, dst, map, ovMask, dstOffset, fix
             const dd = dr * dr + dg * dg + db * db;
             if (!dd) continue;
             const a = ((r - br) * dr + (g - bg) * dg + (b - bb) * db) / dd;
-            if (a <= 0.02 || a >= 0.98) continue;
+            if (a <= 0.02 || a >= (kMode ? 1 : 0.98)) continue;
             const err = Math.max(Math.abs(r - br - a * dr), Math.abs(g - bg - a * dg), Math.abs(b - bb - a * db));
-            if (err <= TOL && err < bestErr) { bestErr = err; best = { o, a, q, qs, isOv: ovMask[q] === 1 }; }
+            if (err <= TOL && (kMode ? a > bestErr : err < bestErr)) { bestErr = kMode ? a : err; best = { o, a, q, qs, isOv: ovMask[q] === 1 }; }
           }
         }
       }

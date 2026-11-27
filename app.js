@@ -23,7 +23,7 @@ setTheme(new URLSearchParams(location.search).get("theme"));
 
 // ---------- Einstellungen ----------
 const DEFAULTS = {
-  intent: 1, bpc: true, paper: false, unit: "mm", wholeBoard: true,
+  intent: 1, bpc: true, kOnly: true, paper: false, unit: "mm", wholeBoard: true,
   bleed: { t: 3 / 25.4, b: 3 / 25.4, l: 3 / 25.4, r: 3 / 25.4 }, cropMarks: true,
   overlay: "none", overlayColor: "#00ff66", tolerance: 4, tacLimit: 300,
   dpi: 300, scaleFactor: 1, fmtPdf: true, fmtTiff: false, profileKey: "",
@@ -45,6 +45,7 @@ function store() {
 let lcms = null, srgb = 0;
 let profile = null; // { handle, bytes, name }
 let xf = null;
+let kLut = null; // Grauwert -> K fuer "Schwarz und Grau nur auf K"
 let target = null; // { id, name, width, height }
 let preview = null; // { id, rgba, w, h }
 let sizeIn = null; // { w, h } in Zoll, Ausgabegroesse ohne Beschnitt
@@ -125,7 +126,7 @@ function setProfile(bytes, fileName) {
 
 // ---------- Pro Board speichern (Plugin-Daten am Board in der Penpot-Datei) ----------
 const SCHEMA = 1;
-const BOARD_KEYS = ["intent", "bpc", "paper", "unit", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtPdf", "fmtTiff", "fit", "boardBleedOn", "boardBleedCrop"];
+const BOARD_KEYS = ["intent", "bpc", "kOnly", "paper", "unit", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtPdf", "fmtTiff", "fit", "boardBleedOn", "boardBleedCrop"];
 let boardId = null, boardName = "", boardHasData = false, boardLoading = false, sizeCustom = false;
 let boardMode = "default"; // default | loaded | saved | reset | error
 let boardError = "";
@@ -421,6 +422,7 @@ function freeTransforms() {
   if (!xf) return;
   for (const t of Object.values(xf)) if (t) lcms.cmsDeleteTransform(t);
   xf = null;
+  kLut = null;
 }
 
 function rebuildTransforms() {
@@ -444,6 +446,7 @@ function rebuildTransforms() {
     freeTransforms();
     throw new Error(t("profile.err.transform"));
   }
+  kLut = X.buildKLut(lcms, p);
 }
 
 // ---------- Overrides ----------
@@ -459,6 +462,7 @@ function overrideMap() {
 
 function profileCmyk(rgb) {
   if (!xf) return [NaN, NaN, NaN, NaN];
+  if (settings.kOnly && kLut && rgb[0] === rgb[1] && rgb[0] === rgb[2]) return [0, 0, 0, Math.round(kLut[rgb[0]] / 2.55)];
   const c = lcms.cmsDoTransform(xf.toCmyk, Uint8Array.from(rgb), 1);
   return [0, 1, 2, 3].map((i) => Math.round(c[i] / 2.55));
 }
@@ -467,6 +471,20 @@ function isOutOfGamut(rgb) {
   if (!xf) return false;
   const rt = lcms.cmsDoTransform(xf.toScreenRel, lcms.cmsDoTransform(xf.toCmykRel, Uint8Array.from(rgb), 1), 1);
   return deltaE(rgb[0], rgb[1], rgb[2], rt[0], rt[1], rt[2]) > settings.tolerance;
+}
+
+// Schwarz/Grau nur auf K, Overrides und Kantenpixel auf die umgerechneten CMYK-Daten anwenden (Vorschau und Export)
+function applyCorrections(rgba, w, h, cmyk, dstOffset, fixedKeys) {
+  let map = overrideMap();
+  const kMask = settings.kOnly && kLut ? X.applyKOnly(rgba, w, h, cmyk, kLut, dstOffset) : null;
+  let mask = X.applyOverrides(rgba, w, h, cmyk, map, dstOffset);
+  if (kMask) {
+    // Schwarz als Mischpartner, damit Kanten von Schwarz auf Farbe auch nur K aus dem Schwarz bekommen
+    if (!map.has(0)) { map = new Map(map); map.set(0, Uint8Array.of(0, 0, 0, 255)); }
+    if (mask) for (let p = 0; p < mask.length; p++) { if (!mask[p]) mask[p] = kMask[p]; }
+    else mask = kMask;
+  }
+  return X.blendEdges(rgba, w, h, cmyk, map, mask, dstOffset, fixedKeys, !!kMask);
 }
 
 // Korrigiert: Nutzer hat eigene CMYK-Werte gesetzt, die vom berechneten Profilwert abweichen
@@ -629,10 +647,8 @@ async function renderPreview() {
   const cmyk = new Uint8Array(n * 4);
   if (!(await X.transformRows(lcms, xf.toCmyk, { src: rgba, srcStride: 4, inCh: 3, width: w, height: h, dst: cmyk, outCh: 4, isCancelled: cancelled }))) return;
   if (cancelled()) return;
-  const ovMap = overrideMap();
   const fixedKeys = fixedKeySet();
-  const ovMask = X.applyOverrides(rgba, w, h, cmyk, ovMap);
-  const edge = X.blendEdges(rgba, w, h, cmyk, ovMap, ovMask, null, fixedKeys);
+  const edge = applyCorrections(rgba, w, h, cmyk, null, fixedKeys);
   const screen = new Uint8Array(n * 3);
   await X.transformRows(lcms, xf.toScreen, { src: cmyk, srcStride: 4, inCh: 4, width: w, height: h, dst: screen, outCh: 3, yieldEvery: false });
 
@@ -1201,9 +1217,7 @@ async function doExport() {
       src: rgba, srcStride: 4, inCh: 3, width: cw, height: ch, dst: cmyk, outCh: 4, dstOffset,
       onProgress: (f) => setStatus(t("export.status.convert", { pct: Math.round(f * 100) })),
     });
-    const exMap = overrideMap();
-    const exMask = X.applyOverrides(rgba, cw, ch, cmyk, exMap, dstOffset);
-    X.blendEdges(rgba, cw, ch, cmyk, exMap, exMask, dstOffset, null);
+    applyCorrections(rgba, cw, ch, cmyk, dstOffset, null);
     rgba = null;
     if (!inBoard) X.mirrorBleed(cmyk, fullW, fullH, 4, b);
 
@@ -1238,7 +1252,7 @@ async function doExport() {
 // ---------- Bedienelemente ----------
 function bindUI() {
   buildProfileSelect();
-  const simple = ["intent", "bpc", "paper", "wholeBoard", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtPdf", "fmtTiff", "unit", "fit", "boardBleedOn", "boardBleedCrop"];
+  const simple = ["intent", "bpc", "kOnly", "paper", "wholeBoard", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtPdf", "fmtTiff", "unit", "fit", "boardBleedOn", "boardBleedCrop"];
   const numeric = new Set(["intent", "tolerance", "tacLimit", "dpi", "scaleFactor"]);
   for (const key of simple) {
     const e = $(key);
@@ -1255,6 +1269,8 @@ function bindUI() {
       if (["unit", "boardBleedOn", "boardBleedCrop"].includes(key)) { showSizes(); return; }
       if (["intent", "bpc", "paper"].includes(key)) {
         try { rebuildTransforms(); } catch (err) { setStatus(err.message, "bad"); }
+      }
+      if (["intent", "bpc", "paper", "kOnly"].includes(key)) {
         recomputeAutoOverrides();
         renderOverrides();
       }
