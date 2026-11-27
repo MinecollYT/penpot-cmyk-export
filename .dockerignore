@@ -1,0 +1,9 @@
+Dockerfile
+.dockerignore
+.git
+.gitignore
+*.md
+node_modules
+**/*.tgz
+**/Thumbs.db
+**/.DS_Store

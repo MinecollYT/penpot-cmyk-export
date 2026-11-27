@@ -1,0 +1,8 @@
+{
+  "name": "CMYK Export",
+  "description": "Soft proof with ICC print profiles, gamut and ink coverage warnings, export as CMYK PDF or TIFF with bleed and crop marks (English/Deutsch)",
+  "version": 2,
+  "code": "plugin.js",
+  "icon": "icon.svg",
+  "permissions": ["content:read", "content:write", "allow:downloads"]
+}

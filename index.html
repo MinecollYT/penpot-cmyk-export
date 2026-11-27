@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CMYK-Export</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml" />
+<style>
+  :root {
+    color-scheme: dark;
+    --bg:#2c2c2c; --field:#383838; --field-border:#7a7a7a; --line:#444444;
+    --text:#f0f0f0; --muted:#b4b4b4; --accent:#ff7a00; --on-accent:#1b1b1b;
+    --focus:#ffb066; --warn:#ffc266; --bad:#ff8a80; --ok:#8fd694; --stage:#232323;
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --bg:#ffffff; --field:#f2f2f2; --field-border:#8a8a8a; --line:#dddddd;
+    --text:#1c1c1c; --muted:#555555; --accent:#b84f00; --on-accent:#ffffff;
+    --focus:#b84f00; --warn:#8a5a00; --bad:#b3261e; --ok:#2e6b32; --stage:#ececec;
+  }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  ::selection { background:var(--accent); color:var(--on-accent); }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+
+  .app { display:grid; grid-template-columns:372px 1fr; height:100vh; }
+  .settings { display:flex; flex-direction:column; overflow-y:auto; border-right:1px solid var(--line); scrollbar-color:var(--field-border) transparent; }
+  .settings section { flex-shrink:0; padding:14px 16px; border-bottom:1px solid var(--line); }
+  h2 { font-size:13px; font-weight:600; margin:0 0 10px; }
+  .hint { color:var(--muted); font-size:12px; margin:6px 0 0; }
+  .hint.warn { color:var(--warn); }
+  .hint.bad { color:var(--bad); }
+
+  label, .lbl { color:var(--muted); font-size:12px; }
+  .field { display:flex; flex-direction:column; gap:4px; margin-top:8px; }
+  .row { display:flex; gap:8px; align-items:flex-end; }
+  .row > .field { flex:1; min-width:0; }
+  .check { display:flex; align-items:center; gap:8px; margin-top:10px; color:var(--text); font-size:13px; }
+  input[type=checkbox] { accent-color:var(--accent); width:16px; height:16px; margin:0; }
+  select, input[type=number], input[type=text] {
+    width:100%; background:var(--field); color:var(--text); border:1px solid var(--field-border);
+    border-radius:4px; padding:6px 8px; font:inherit; min-height:30px;
+  }
+  input[type=number] { font-variant-numeric:tabular-nums; }
+  input[type=color] { width:28px; height:28px; padding:0; border:1px solid var(--field-border); border-radius:4px; background:none; cursor:pointer; }
+  input[type=color]::-webkit-color-swatch-wrapper { padding:2px; }
+  input[type=color]::-webkit-color-swatch { border:none; border-radius:2px; }
+
+  button { font:inherit; cursor:pointer; border-radius:4px; }
+  button:disabled { cursor:not-allowed; opacity:.55; }
+  .btn { background:var(--field); color:var(--text); border:1px solid var(--field-border); padding:6px 10px; min-height:30px; }
+  .btn:hover:not(:disabled) { border-color:var(--text); }
+  #profileName { word-break:break-word; }
+  #loadProfile { margin-top:8px; }
+  .hint a { color:var(--accent); text-underline-offset:2px; }
+
+  .grid4 { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
+
+  /* Sonderfarben */
+  .ov-list { list-style:none; margin:0; padding:0; }
+  .ov { display:grid; grid-template-columns:28px 24px 70px 14px repeat(4, 1fr) 26px; gap:4px; align-items:end; padding:6px 0; border-bottom:1px solid var(--line); }
+  .ov .arrow { color:var(--muted); text-align:center; padding-bottom:6px; }
+  .ov .ch { display:flex; flex-direction:column; gap:2px; font-size:11px; text-align:center; }
+  .ov input[type=number] { padding:5px 2px; text-align:center; -moz-appearance:textfield; }
+  .ov input[type=number]::-webkit-inner-spin-button { display:none; }
+  .ov input[type=text] { padding:5px 4px; font-size:12px; font-family:ui-monospace, Consolas, monospace; }
+  .ov input[aria-invalid=true] { border-color:var(--bad); }
+  .ov .del { background:none; border:1px solid transparent; color:var(--muted); width:26px; height:30px; font-size:16px; line-height:1; }
+  .ov .del:hover { color:var(--bad); border-color:var(--line); }
+  .ov .warnmark { grid-column:2 / -1; font-size:11px; color:var(--warn); }
+  .ov .warnmark.fixed { color:var(--ok); }
+  .ov input[type=color] { cursor:pointer; }
+  .ov .pip { background:none; border:1px solid var(--field-border); color:var(--text); width:24px; height:28px; padding:0; font-size:15px; line-height:1; cursor:pointer; }
+  .ov .pip:hover { border-color:var(--accent); }
+  .picking, .picking * { cursor:crosshair !important; }
+  .add { margin-top:10px; background:none; border:1px dashed var(--field-border); color:var(--text); padding:6px 10px; width:100%; }
+
+  [hidden] { display:none !important; }
+  .board-box { padding:8px 16px; border-bottom:1px solid var(--line); font-size:12px; }
+  .board-line { display:flex; align-items:center; gap:8px; min-height:24px; }
+  .board-note { margin:0; flex:1; min-width:0; display:flex; gap:4px; color:var(--text); white-space:nowrap; }
+  .board-note.bad { color:var(--bad); }
+  .board-note .bn-state { flex-shrink:0; color:var(--muted); }
+  .board-note.bad .bn-state { color:var(--bad); }
+  .board-note .bn-name { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  .link-btn { flex-shrink:0; background:none; border:0; padding:2px 0; color:var(--accent); font-size:12px; white-space:nowrap; text-decoration:underline; text-underline-offset:2px; }
+  .link-btn:hover:not(:disabled) { text-decoration-thickness:2px; }
+  .link-btn:disabled { color:var(--muted); text-decoration:none; }
+  .board-stored { margin:2px 0 0; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .confirm { display:flex; flex-wrap:wrap; align-items:center; column-gap:8px; row-gap:6px; margin-top:6px; }
+  .confirm-btns { display:flex; gap:6px; white-space:nowrap; }
+  .btn.sm { min-height:26px; padding:3px 10px; font-size:12px; line-height:18px; }
+  .btn:disabled { opacity:.55; cursor:default; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:10px; }
+  .stat { background:var(--field); border-radius:4px; padding:6px 8px; }
+  .stat b { display:block; font-size:14px; font-variant-numeric:tabular-nums; }
+  .warn { color:var(--warn); } .bad { color:var(--bad); }
+
+  .credits { margin-top:auto; padding:16px; text-align:center; font-size:11px; color:var(--muted); }
+  .credits p { margin:0; }
+  .credits p + p { margin-top:2px; }
+  .credits a { color:var(--accent); text-underline-offset:2px; }
+  .credits a:hover { text-decoration-thickness:2px; }
+  .credits .lang-row { margin-top:10px; display:flex; justify-content:center; align-items:center; gap:6px; }
+  .credits .lang-row select { width:auto; min-height:26px; padding:2px 6px; font-size:12px; }
+
+  /* Vorschau */
+  .preview { display:flex; flex-direction:column; padding:14px 16px 16px; min-width:0; min-height:0; }
+  .pv-head { display:flex; align-items:center; gap:8px; }
+  .pv-head .target { margin-right:auto; }
+  .icon-btn { display:inline-flex; align-items:center; gap:6px; flex-shrink:0; }
+  .icon-btn svg { display:block; }
+  .pv-head h2 { margin:0; }
+  .target { color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pv-labels { display:flex; justify-content:space-between; margin:10px 0 6px; font-size:12px; font-weight:600; }
+  .stage { flex:1; min-height:0; background:var(--stage); border-radius:6px; display:grid; place-items:center; overflow:hidden; position:relative; }
+  .frame { position:relative; touch-action:none; cursor:ew-resize; user-select:none; box-shadow:0 0 0 1px var(--line); }
+  .frame[hidden] { display:none; }
+  .frame canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .divider { position:absolute; top:0; bottom:0; width:24px; margin-left:-12px; display:flex; justify-content:center; cursor:ew-resize; }
+  .divider::before { content:""; width:2px; height:100%; background:var(--accent); }
+  .divider .grip { position:absolute; top:50%; width:22px; height:22px; margin-top:-11px; border-radius:50%; background:var(--accent); border:2px solid var(--on-accent); }
+  .divider:focus-visible { outline:none; }
+  .divider:focus-visible .grip { outline:2px solid var(--focus); outline-offset:2px; }
+  .empty { color:var(--muted); text-align:center; padding:20px; max-width:340px; }
+  .primary { margin-top:14px; width:100%; min-height:44px; background:var(--accent); color:var(--on-accent); border:0; font-weight:600; font-size:15px; }
+  .primary:hover:not(:disabled) { filter:brightness(1.08); }
+  .status { min-height:20px; margin:8px 0 0; font-size:12px; color:var(--muted); }
+  .status.ok { color:var(--ok); }
+  .status a { color:inherit; }
+  .output-info { font-variant-numeric:tabular-nums; }
+
+  /* Grosse Ansicht */
+  .zoom { position:fixed; inset:0; z-index:10; display:flex; flex-direction:column; background:var(--bg); }
+  .zoom[hidden] { display:none; }
+  .zbar { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:8px 12px; border-bottom:1px solid var(--line); }
+  .zbar h2 { margin:0 8px 0 0; }
+  .zinfo { color:var(--muted); font-size:12px; margin-right:auto; font-variant-numeric:tabular-nums; }
+  .zgroup { display:inline-flex; align-items:center; gap:4px; }
+  .zgroup .btn { min-width:30px; }
+  .zlevel { min-width:52px; text-align:center; font-variant-numeric:tabular-nums; }
+  .zlabels { margin:6px 12px; }
+  .zview { flex:1; min-height:0; position:relative; overflow:hidden; background:var(--stage); cursor:grab; touch-action:none; user-select:none; }
+  .zview.panning { cursor:grabbing; }
+  .zview:focus-visible { outline-offset:-2px; }
+  .zframe { position:absolute; left:0; top:0; box-shadow:0 0 0 1px var(--line); }
+  .zframe canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .zframe.pixel canvas { image-rendering:pixelated; }
+
+  @media (max-width:700px) {
+    .app { grid-template-columns:1fr; grid-template-rows:auto 1fr; height:auto; }
+    .settings { border-right:0; max-height:none; }
+    .preview { min-height:520px; }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <div class="settings" role="region" aria-label="Einstellungen" data-i18n-attr="aria-label:settings.aria">
+    <div class="board-box" id="boardBox" hidden>
+      <div class="board-line">
+        <p id="boardNote" role="status" aria-live="polite" class="board-note"><span class="bn-state" id="boardState"></span><span class="bn-name" id="boardNameTxt"></span></p>
+        <button type="button" class="link-btn" id="resetBoard" disabled data-i18n="board.reset">Zur&uuml;cksetzen</button>
+      </div>
+      <div id="resetConfirm" class="confirm" hidden>
+        <span id="resetQ" data-i18n="board.resetQuestion">Wirklich zur&uuml;cksetzen?</span>
+        <span class="confirm-btns">
+          <button type="button" class="btn sm" id="resetYes" aria-describedby="resetQ" data-i18n="board.resetYes">Ja, zur&uuml;cksetzen</button>
+          <button type="button" class="btn sm" id="resetNo" data-i18n="board.resetNo">Abbrechen</button>
+        </span>
+      </div>
+      <p class="board-stored" id="boardStored" title="Die Einstellungen liegen in der Penpot-Datei. Alle, die die Datei öffnen, sehen sie." data-i18n-attr="title:board.storedTitle" data-i18n="board.stored" hidden>In der Penpot-Datei gespeichert, für alle sichtbar.</p>
+    </div>
+    <section aria-labelledby="hProfile">
+      <h2 id="hProfile" data-i18n="profile.title">ICC-Profil</h2>
+      <div class="field">
+        <label for="profileSel" data-i18n="profile.condition">Druckbedingung</label>
+        <select id="profileSel"></select>
+      </div>
+      <p class="hint" id="profileName" aria-live="polite">Kein Profil geladen</p>
+      <p class="hint" id="profileHint" hidden></p>
+      <button type="button" class="btn" id="loadProfile" hidden data-i18n="profile.chooseFile">Datei ausw&auml;hlen &hellip;</button>
+      <input type="file" id="profileFile" accept=".icc,.icm" hidden />
+      <div class="field">
+        <label for="intent" data-i18n="intent.label">Rendering Intent</label>
+        <select id="intent">
+          <option value="1" data-i18n="intent.relative">Relativ farbmetrisch (f&uuml;r Logos und Markenfarben)</option>
+          <option value="0" data-i18n="intent.perceptual">Perzeptiv (f&uuml;r Fotos und Verl&auml;ufe)</option>
+          <option value="2" data-i18n="intent.saturation">S&auml;ttigung (f&uuml;r Grafiken)</option>
+        </select>
+      </div>
+      <label class="check"><input type="checkbox" id="bpc" /> <span data-i18n="bpc.label">Tiefenkompensierung (BPC)</span></label>
+      <label class="check"><input type="checkbox" id="paper" /> <span data-i18n="paper.label">Papierwei&szlig; in der Vorschau simulieren</span></label>
+    </section>
+
+    <section aria-labelledby="hLayout">
+      <h2 id="hLayout" data-i18n="layout.title">Layout</h2>
+      <div class="row">
+        <div class="field"><label for="width" data-i18n="layout.width">Breite</label><input type="number" id="width" min="0" step="any" inputmode="decimal" /></div>
+        <div class="field"><label for="height" data-i18n="layout.height">H&ouml;he</label><input type="number" id="height" min="0" step="any" inputmode="decimal" /></div>
+        <div class="field"><label for="unit" data-i18n="layout.unit">Einheit</label>
+          <select id="unit"><option value="mm">mm</option><option value="px">px</option><option value="in">in</option></select>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="wholeBoard" /> <span data-i18n="layout.wholeBoard">Ganzes Board der Auswahl verwenden</span></label>
+      <div class="field">
+        <label for="fit" data-i18n="layout.fit">Abweichendes Seitenverh&auml;ltnis</label>
+        <select id="fit"><option value="contain" data-i18n="layout.fitContain">Einpassen (Rand wei&szlig;)</option><option value="cover" data-i18n="layout.fitCover">F&uuml;llen (mittig beschneiden)</option></select>
+      </div>
+      <button type="button" class="btn" id="resetSize" style="margin-top:10px" data-i18n="layout.resetSize">Gr&ouml;&szlig;e aus Auswahl &uuml;bernehmen</button>
+      <p class="hint" id="aspectHint" aria-live="polite"></p>
+    </section>
+
+    <section aria-labelledby="hBleed">
+      <h2 id="hBleed" data-i18n="bleed.title">Beschnitt</h2>
+      <label class="check" style="margin-top:0"><input type="checkbox" id="boardBleedOn" /> <span data-i18n="bleed.boardOn">Board enth&auml;lt bereits Beschnitt</span></label>
+      <div id="boardBleedOpts" hidden>
+        <div class="row">
+          <div class="field"><label for="boardBleed"><span data-i18n="bleed.boardValue">Beschnitt im Board je Seite</span> (<span class="unitName">mm</span>)</label><input type="number" id="boardBleed" min="0" step="any" /></div>
+        </div>
+        <label class="check"><input type="checkbox" id="boardBleedCrop" /> <span data-i18n="bleed.boardCrop">Nur Endformat ausgeben (Beschnitt abschneiden)</span></label>
+      </div>
+      <div class="grid4" style="margin-top:4px">
+        <div class="field"><label for="bleedT" data-i18n="bleed.top">Oben</label><input type="number" id="bleedT" min="0" step="any" /></div>
+        <div class="field"><label for="bleedB" data-i18n="bleed.bottom">Unten</label><input type="number" id="bleedB" min="0" step="any" /></div>
+        <div class="field"><label for="bleedL" data-i18n="bleed.left">Links</label><input type="number" id="bleedL" min="0" step="any" /></div>
+        <div class="field"><label for="bleedR" data-i18n="bleed.right">Rechts</label><input type="number" id="bleedR" min="0" step="any" /></div>
+      </div>
+      <label class="check"><input type="checkbox" id="cropMarks" /> <span data-i18n="bleed.cropMarks">Schnittmarken einf&uuml;gen (nur PDF)</span></label>
+      <p class="hint" id="bleedHint" aria-live="polite"></p>
+    </section>
+
+    <section aria-labelledby="hSpot">
+      <h2 id="hSpot" data-i18n="spot.title">Sonderfarben und Overrides</h2>
+      <label class="check"><input type="checkbox" id="selColors" /> <span id="selColorsLabel">Farben der Auswahl anzeigen</span></label>
+      <ul class="ov-list" id="ovList" aria-labelledby="hSpot"></ul>
+      <button type="button" class="add" id="ovAdd" data-i18n="spot.add">+ Neu</button>
+      <p class="hint" data-i18n="spot.hint">Angehakt erscheinen die Volltonfarben der Auswahl mit den Werten aus dem Profil. Ge&auml;nderte Zeilen bleiben erhalten. Ein Eintrag gilt f&uuml;r alle Pixel mit genau diesem RGB-Wert. Kantenpixel zwischen einer Override-Farbe und der Farbe ihres Nachbarn werden aus beiden Werten gemischt. Transparenz, Bilder und Verl&auml;ufe werden normal umgerechnet.</p>
+    </section>
+
+    <section aria-labelledby="hWarn">
+      <h2 id="hWarn" data-i18n="warn.title">Warnungen</h2>
+      <div class="row">
+        <div class="field"><label for="overlay" data-i18n="warn.highlight">In der Vorschau markieren</label>
+          <select id="overlay">
+            <option value="none" data-i18n="warn.none">Nichts</option>
+            <option value="gamut" data-i18n="warn.gamut">Au&szlig;erhalb des Farbraums</option>
+            <option value="tac" data-i18n="warn.tac">Farbauftrag &uuml;ber Limit</option>
+          </select>
+        </div>
+        <div class="field" style="flex:0 0 auto"><label for="overlayColor" data-i18n="warn.color">Farbe</label><input type="color" id="overlayColor" /></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="tolerance" data-i18n="warn.tolerance">Gamut-Toleranz (&Delta;E)</label><input type="number" id="tolerance" min="1" max="15" step="0.5" /></div>
+        <div class="field"><label for="tacLimit" data-i18n="warn.tacLimit">Max. Farbauftrag (%)</label><input type="number" id="tacLimit" min="200" max="400" step="10" /></div>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="lbl" data-i18n="stat.tac">Max. Farbauftrag</span><b id="statTac">&ndash;</b></div>
+        <div class="stat"><span class="lbl" data-i18n="stat.gamut">Au&szlig;erhalb Farbraum</span><b id="statGamut">&ndash;</b></div>
+      </div>
+      <p class="hint" id="gamutNote" hidden></p>
+    </section>
+
+    <section aria-labelledby="hAdv">
+      <h2 id="hAdv" data-i18n="adv.title">Erweitert</h2>
+      <div class="row">
+        <div class="field"><label for="dpi" data-i18n="adv.dpi">Aufl&ouml;sung</label>
+          <select id="dpi"><option value="150">150 dpi</option><option value="300">300 dpi</option><option value="600">600 dpi</option></select>
+        </div>
+        <div class="field"><label for="scaleFactor" data-i18n="adv.scale">Skalierungsfaktor</label>
+          <select id="scaleFactor"><option value="1">1&times;</option><option value="1.5" data-i18n="adv.scale.opt15">1,5&times;</option><option value="2">2&times;</option></select>
+        </div>
+      </div>
+      <p class="hint" data-i18n="adv.scaleHint">Der Skalierungsfaktor rendert in Penpot gr&ouml;&szlig;er und rechnet dann auf die Zielaufl&ouml;sung herunter (sch&auml;rfere Kanten, mehr Speicher).</p>
+      <fieldset style="border:0;padding:0;margin:10px 0 0">
+        <legend class="lbl" data-i18n="adv.formats">Formate</legend>
+        <label class="check"><input type="checkbox" id="fmtPdf" /> <span data-i18n="adv.fmtPdf">PDF (CMYK, ICC-Profil als OutputIntent)</span></label>
+        <label class="check"><input type="checkbox" id="fmtTiff" /> <span data-i18n="adv.fmtTiff">TIFF (CMYK, 8 bit, unkomprimiert)</span></label>
+      </fieldset>
+      <p class="hint output-info" id="outputInfo" aria-live="polite"></p>
+    </section>
+
+    <!-- Credits: Name und Links hier anpassen -->
+    <footer class="credits">
+      <p><span data-i18n="credits.built">Gebaut von</span> <a href="https://github.com/MinecollYT" target="_blank" rel="noopener">Jonas Leiner</a></p>
+      <p><span data-i18n="credits.inspired">Inspiriert vom Figma-Plugin</span> <a href="https://www.figma.com/community/plugin/1611079935522633793/cmyk-exporter-icc-profiles-bleed-pdf-tiff-crop-marks" target="_blank" rel="noopener">CMYK Exporter</a></p>
+      <p class="lang-row"><label for="lang">Sprache / Language</label> <select id="lang"><option value="de">Deutsch</option><option value="en">English</option></select></p>
+    </footer>
+  </div>
+
+  <main class="preview" aria-labelledby="hPreview">
+    <div class="pv-head"><h2 id="hPreview" data-i18n="preview.title">Vorschau</h2><span class="target" id="targetName"></span>
+      <button type="button" class="btn icon-btn" id="zoomOpen" title="Vorschau gro&szlig; &ouml;ffnen" data-i18n-attr="title:preview.enlargeTitle" disabled>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+        <span data-i18n="preview.enlarge">Vergr&ouml;&szlig;ern</span>
+      </button>
+    </div>
+    <div class="pv-labels" aria-hidden="true"><span data-i18n="preview.rgbSource">RGB-Quelle</span><span>CMYK</span></div>
+    <div class="stage" id="stage">
+      <div class="frame" id="frame" hidden>
+        <canvas id="proof" width="0" height="0" aria-label="CMYK-Softproof" data-i18n-attr="aria-label:preview.proofAria" role="img"></canvas>
+        <canvas id="orig" width="0" height="0" aria-label="RGB-Quelle" data-i18n-attr="aria-label:preview.rgbSource" role="img"></canvas>
+        <div class="divider" id="divider" role="slider" tabindex="0" aria-label="Vergleich RGB-Quelle und CMYK" data-i18n-attr="aria-label:preview.compareAria"
+             aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-valuetext="50 % RGB-Quelle"><span class="grip"></span></div>
+      </div>
+      <p class="empty" id="empty" data-i18n="preview.empty">W&auml;hle in Penpot ein Board oder Element aus.</p>
+    </div>
+    <button type="button" class="primary" id="exportBtn" disabled data-i18n="export.button">Jetzt exportieren</button>
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+  </main>
+</div>
+<div class="zoom" id="zoom" role="dialog" aria-modal="true" aria-labelledby="hZoom" hidden>
+  <div class="zbar">
+    <h2 id="hZoom" data-i18n="preview.title">Vorschau</h2>
+    <span class="zinfo" id="zoomInfo" aria-live="polite"></span>
+    <span class="zgroup" role="group" aria-label="Zoom" data-i18n-attr="aria-label:zoom.group">
+      <button type="button" class="btn" id="zoomOut" aria-label="Verkleinern" title="Verkleinern (-)" data-i18n-attr="aria-label:zoom.out;title:zoom.outTitle">&minus;</button>
+      <output class="zlevel" id="zoomLevel" aria-label="Zoomstufe" data-i18n-attr="aria-label:zoom.levelAria">100 %</output>
+      <button type="button" class="btn" id="zoomIn" aria-label="Vergr&ouml;&szlig;ern" title="Vergr&ouml;&szlig;ern (+)" data-i18n-attr="aria-label:zoom.in;title:zoom.inTitle">+</button>
+      <button type="button" class="btn" id="zoom100" title="1 Bildpixel pro Bildschirmpixel (Taste 1)" data-i18n-attr="title:zoom.actualTitle">100 %</button>
+      <button type="button" class="btn" id="zoomFit" title="Einpassen (Taste 0)" data-i18n-attr="title:zoom.fitTitle" data-i18n="zoom.fit">Einpassen</button>
+    </span>
+    <button type="button" class="btn" id="zoomHires" data-i18n="zoom.hires">H&ouml;here Aufl&ouml;sung</button>
+    <button type="button" class="btn" id="zoomWin" hidden>Fenster vergr&ouml;&szlig;ern</button>
+    <button type="button" class="btn" id="zoomClose" title="Schlie&szlig;en (Esc)" data-i18n-attr="title:zoom.closeTitle" data-i18n="zoom.close">Schlie&szlig;en</button>
+  </div>
+  <div class="pv-labels zlabels" aria-hidden="true"><span data-i18n="preview.rgbSource">RGB-Quelle</span><span>CMYK</span></div>
+  <div class="zview" id="zoomView" tabindex="0" role="group" aria-roledescription="Bildausschnitt" aria-label="Bildausschnitt. Ziehen oder Pfeiltasten verschieben, Mausrad oder Plus und Minus zoomen" data-i18n-attr="aria-roledescription:zoom.viewRole;aria-label:zoom.viewAria">
+    <div class="zframe" id="zoomFrame">
+      <canvas id="zProof" width="0" height="0" aria-hidden="true"></canvas>
+      <canvas id="zOrig" width="0" height="0" aria-hidden="true"></canvas>
+      <div class="divider" id="zDivider" role="slider" tabindex="0" aria-label="Vergleich RGB-Quelle und CMYK" data-i18n-attr="aria-label:preview.compareAria"
+           aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-valuetext="50 % RGB-Quelle"><span class="grip" id="zGrip"></span></div>
+    </div>
+  </div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
