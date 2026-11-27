@@ -74,6 +74,8 @@
   .ov .pip { background:none; border:1px solid var(--field-border); color:var(--text); width:24px; height:28px; padding:0; font-size:15px; line-height:1; cursor:pointer; }
   .ov .pip:hover { border-color:var(--accent); }
   .picking, .picking * { cursor:crosshair !important; }
+  .loupe { position:absolute; width:110px; height:110px; border:2px solid var(--text); border-radius:4px; image-rendering:pixelated; pointer-events:none; z-index:5; }
+  .loupe[hidden] { display:none; }
   .add { margin-top:10px; background:none; border:1px dashed var(--field-border); color:var(--text); padding:6px 10px; width:100%; }
 
   [hidden] { display:none !important; }
@@ -304,6 +306,7 @@
         <div class="divider" id="divider" role="slider" tabindex="0" aria-label="Vergleich RGB-Quelle und CMYK" data-i18n-attr="aria-label:preview.compareAria"
              aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-valuetext="50 % RGB-Quelle"><span class="grip"></span></div>
       </div>
+      <canvas class="loupe" id="loupe" aria-hidden="true" hidden></canvas>
       <p class="empty" id="empty" data-i18n="preview.empty">W&auml;hle in Penpot ein Board oder Element aus.</p>
     </div>
     <button type="button" class="primary" id="exportBtn" disabled data-i18n="export.button">Jetzt exportieren</button>

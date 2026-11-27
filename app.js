@@ -536,7 +536,8 @@ function renderOverrides() {
       if (!c) return;
       o.hex = toHex(c);
       o.edited = true;
-      if (fromPicker) hex.value = o.hex; else swatch.value = o.hex.toLowerCase();
+      if (fromPicker) hex.value = o.hex; // Hex-Feld nicht beim Tippen überschreiben
+      swatch.value = o.hex.toLowerCase();
       updateGamutMark();
       schedulePreview();
       scheduleSave();
@@ -758,13 +759,41 @@ async function pickColor(cb, btn) {
   setStatus(t("spot.pickHint"));
 }
 function bindPicker() {
-  const frame = $("frame");
-  const stop = () => { pickCb = null; frame.classList.remove("picking"); setStatus(""); };
+  const frame = $("frame"), stage = $("stage"), loupe = $("loupe");
+  const N = 11, Z = 10; // 11x11 Bildpixel, je 10 px groß
+  loupe.width = loupe.height = N * Z;
+  const lctx = loupe.getContext("2d");
+  const at = (e) => {
+    const c = $("orig"), r = $("proof").getBoundingClientRect();
+    return { c, x: Math.floor(((e.clientX - r.left) / r.width) * c.width), y: Math.floor(((e.clientY - r.top) / r.height) * c.height) };
+  };
+  const stop = () => { pickCb = null; frame.classList.remove("picking"); loupe.hidden = true; setStatus(""); };
+  frame.addEventListener("pointermove", (e) => {
+    if (!pickCb) return;
+    const { c, x, y } = at(e);
+    if (x < 0 || y < 0 || x >= c.width || y >= c.height) { loupe.hidden = true; return; }
+    const h = (N - 1) / 2;
+    lctx.imageSmoothingEnabled = false;
+    lctx.fillStyle = "#808080"; lctx.fillRect(0, 0, N * Z, N * Z); // außerhalb des Bildes
+    lctx.drawImage(c, x - h, y - h, N, N, 0, 0, N * Z, N * Z);
+    lctx.lineWidth = 2;
+    lctx.strokeStyle = "#000"; lctx.strokeRect(h * Z - 1, h * Z - 1, Z + 2, Z + 2);
+    lctx.strokeStyle = "#fff"; lctx.strokeRect(h * Z + 1, h * Z + 1, Z - 2, Z - 2);
+    const d = c.getContext("2d").getImageData(x, y, 1, 1).data;
+    setStatus(toHex([d[0], d[1], d[2]]));
+    // Lupe oben rechts vom Cursor, an Stage-Rändern umklappen
+    const sr = stage.getBoundingClientRect(), L = N * Z + 4, gap = 16;
+    let lx = e.clientX - sr.left + gap, ly = e.clientY - sr.top - gap - L;
+    if (lx + L > sr.width) lx = e.clientX - sr.left - gap - L;
+    if (ly < 0) ly = e.clientY - sr.top + gap;
+    loupe.style.left = lx + "px"; loupe.style.top = ly + "px";
+    loupe.hidden = false;
+  });
+  frame.addEventListener("pointerleave", () => { loupe.hidden = true; });
   frame.addEventListener("pointerdown", (e) => {
     if (!pickCb) return;
     e.stopImmediatePropagation(); e.preventDefault();
-    const c = $("orig"), r = $("proof").getBoundingClientRect();
-    const x = Math.floor(((e.clientX - r.left) / r.width) * c.width), y = Math.floor(((e.clientY - r.top) / r.height) * c.height);
+    const { c, x, y } = at(e);
     const cb = pickCb; stop();
     if (x < 0 || y < 0 || x >= c.width || y >= c.height) return;
     const d = c.getContext("2d").getImageData(x, y, 1, 1).data;
