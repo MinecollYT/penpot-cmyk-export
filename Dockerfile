@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Statisches Ausliefern des Penpot-Plugins. Manifest-URL: http(s)://<host>/manifest.json
+# Serving the Penpot plugin statically. Manifest-URL: http(s)://<host>/manifest.json
 FROM nginx:alpine
 
 COPY <<'EOF' /etc/nginx/conf.d/default.conf
@@ -15,7 +15,7 @@ server {
     gzip on;
     gzip_types application/javascript text/css application/json image/svg+xml application/wasm;
 
-    # Penpot laedt manifest.json und plugin.js per fetch von einer anderen Origin
+    # Penpot loads manifest.json and plugin.js via fetch from a different origin
     add_header Access-Control-Allow-Origin "*" always;
     add_header X-Content-Type-Options "nosniff" always;
 

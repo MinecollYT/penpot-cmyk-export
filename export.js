@@ -1,18 +1,18 @@
-// Bildpipeline sowie PDF- und TIFF-Writer fuer CMYK-Daten. Keine externen Bibliotheken.
-// Laeuft im Browser (Plugin-UI) und in Node (Tests).
+// Image pipeline plus PDF and TIFF writers for CMYK data. No external libraries.
+// Runs in the browser (plugin UI) and in Node (tests).
 
-/** Einheiten pro Zoll. Penpot rechnet mit CSS-Pixeln: 1 px = 1/96 Zoll. */
+/** Units per inch. Penpot works with CSS pixels: 1 px = 1/96 inch. */
 import { t } from "./i18n.js";
 
 export const UNITS = { mm: 25.4, in: 1, px: 96 };
 export const toInch = (v, unit) => v / UNITS[unit];
 export const fromInch = (v, unit) => v * UNITS[unit];
-export const MM = 72 / 25.4; // Punkt pro Millimeter
+export const MM = 72 / 25.4; // points per millimeter
 
 /**
- * Passt ein Bild (srcW x srcH) in eine Box ein.
- * mode "contain": ganz sichtbar, Restflaeche bleibt frei. mode "cover": fuellt die Box, Ueberstand wird mittig abgeschnitten.
- * exact = true, wenn das Ergebnis die Box bis auf Rundung (max. 1 px je Achse) trifft; dann wird die Box exakt gefuellt.
+ * Fits an image (srcW x srcH) into a box.
+ * mode "contain": fully visible, remaining area stays empty. mode "cover": fills the box, overflow is cropped centered.
+ * exact = true if the result hits the box up to rounding (max. 1 px per axis); then the box is filled exactly.
  */
 export function fitImage(srcW, srcH, boxW, boxH, mode = "contain") {
   const s = mode === "cover" ? Math.max(boxW / srcW, boxH / srcH) : Math.min(boxW / srcW, boxH / srcH);
@@ -26,11 +26,11 @@ export const fitContain = (srcW, srcH, boxW, boxH) => fitImage(srcW, srcH, boxW,
 const nextTick = () => new Promise((r) => setTimeout(r, 0));
 
 /**
- * Rechnet Pixel zeilenblockweise mit einer lcms-Transformation um, ohne das ganze Bild
- * auf einmal in den WASM-Speicher zu kopieren. Nutzt die exportierten Rohfunktionen
+ * Converts pixels in row blocks with an lcms transform without copying the whole image
+ * into WASM memory at once. Uses the exported raw functions
  * (_malloc, _free, _cmsDoTransform, HEAPU8).
- *  src/srcStride/inCh: Quelle, z. B. RGBA mit Stride 4, davon 3 Kanaele
- *  dst/outCh/dstOffset(y): Ziel, Zeile y beginnt bei dstOffset(y)
+ *  src/srcStride/inCh: source, e.g. RGBA with stride 4, of which 3 channels
+ *  dst/outCh/dstOffset(y): destination, row y starts at dstOffset(y)
  */
 export async function transformRows(lcms, xf, o) {
   const { src, srcStride, inCh, width, height, dst, outCh } = o;
@@ -47,7 +47,7 @@ export async function transformRows(lcms, xf, o) {
     for (let y0 = 0; y0 < height; y0 += rows) {
       const y1 = Math.min(height, y0 + rows);
       const count = (y1 - y0) * width;
-      let heap = lcms.HEAPU8; // nach jedem malloc neu lesen, der Speicher kann wachsen
+      let heap = lcms.HEAPU8; // re-read after every malloc, memory can grow
       let s = y0 * width * srcStride;
       let d = inPtr;
       if (srcStride === inCh) {
@@ -76,8 +76,8 @@ export async function transformRows(lcms, xf, o) {
 }
 
 /**
- * Overrides: Pixel mit exakt dieser RGB-Farbe bekommen feste CMYK-Werte.
- * map: Map<rgbInt, Uint8Array(4)> mit Werten 0..255. Gibt eine Maske (1 = ersetzt) zurueck.
+ * Overrides: pixels with exactly this RGB color get fixed CMYK values.
+ * map: Map<rgbInt, Uint8Array(4)> with values 0..255. Returns a mask (1 = replaced).
  */
 export function applyOverrides(rgba, width, height, dst, map, dstOffset) {
   if (!map || map.size === 0) return null;
@@ -94,9 +94,9 @@ export function applyOverrides(rgba, width, height, dst, map, dstOffset) {
 }
 
 /**
- * Tabelle Grauwert (R=G=B, 0..255) -> K (0..255) fuer "Schwarz und Grau nur auf K".
- * Misst L* von C0 M0 Y0 Kk im Profil und waehlt je Grauwert das K, dessen L* der sRGB-Helligkeit entspricht,
- * skaliert auf den Umfang Papierweiss bis K100 (#000000 -> K100, #FFFFFF -> K0).
+ * Table gray value (R=G=B, 0..255) -> K (0..255) for "black and gray on K only".
+ * Measures L* of C0 M0 Y0 Kk in the profile and picks for each gray value the K whose L* matches the sRGB lightness,
+ * scaled to the range paper white to K100 (#000000 -> K100, #FFFFFF -> K0).
  */
 export function buildKLut(lcms, profile) {
   const lab = lcms.cmsCreateLab4Profile(0);
@@ -109,7 +109,7 @@ export function buildKLut(lcms, profile) {
   const out = lcms.cmsDoTransform(xf, inp, 256);
   lcms.cmsDeleteTransform(xf);
   lcms.cmsCloseProfile(lab);
-  const Lk = new Float64Array(256); // L*(K), monoton fallend erzwungen
+  const Lk = new Float64Array(256); // L*(K), forced monotonically decreasing
   for (let k = 0; k < 256; k++) Lk[k] = k ? Math.min(Lk[k - 1], out[k * 3]) : out[0];
   const Lw = Lk[0], Lb = Lk[255];
   const lut = new Uint8Array(256);
@@ -128,8 +128,8 @@ export function buildKLut(lcms, profile) {
 }
 
 /**
- * Neutrale Pixel (R=G=B) bekommen C=M=Y=0 und K aus kLut. Kantenpixel zwischen Schwarz und Weiss sind ebenfalls neutral.
- * Rueckgabe: Maske fuer blendEdges, 1 = Schwarz (#000000, Mischpartner fuer bunte Kanten), 3 = sonstiges Grau.
+ * Neutral pixels (R=G=B) get C=M=Y=0 and K from kLut. Edge pixels between black and white are neutral too.
+ * Returns: mask for blendEdges, 1 = black (#000000, blend partner for colored edges), 3 = other gray.
  */
 export function applyKOnly(rgba, width, height, dst, kLut, dstOffset) {
   const off = dstOffset || ((y) => y * width * 4);
@@ -145,12 +145,12 @@ export function applyKOnly(rgba, width, height, dst, kLut, dstOffset) {
 }
 
 /**
- * Kantenpixel korrigierter Farben: Ein Pixel P, das nicht exakt eine Override-Farbe O ist, aber auf der Mischlinie
- * zwischen O und der Farbe B eines seiner 8 Nachbarn liegt (P = a*O + (1-a)*B, 0 < a < 1, Abweichung je Kanal <= 3),
- * ist ein kantengeglaetteter Mischpixel. Sein CMYK-Wert wird zu a*CMYK(O) + (1-a)*CMYK(B) gesetzt.
- * Rueckgabe: Maske je Pixel, 0 = unveraendert, 1 = gemischt, 2 = gemischt mit einer als "fixedKeys" markierten Farbe.
- * kMode (Schwarz nur K): auch fast reine O-Pixel mischen (a bis 1) und den Nachbarn mit dem kleinsten O-Anteil waehlen,
- * damit duenne Striche den reinen Hintergrund statt eines anderen Kantenpixels als Partner bekommen.
+ * Edge pixels of corrected colors: A pixel P that is not exactly an override color O but lies on the blend line
+ * between O and the color B of one of its 8 neighbors (P = a*O + (1-a)*B, 0 < a < 1, deviation per channel <= 3),
+ * is an anti-aliased blend pixel. Its CMYK value is set to a*CMYK(O) + (1-a)*CMYK(B).
+ * Returns: mask per pixel, 0 = unchanged, 1 = blended, 2 = blended with a color marked in "fixedKeys".
+ * kMode (black K only): also blend almost pure O pixels (a up to 1) and pick the neighbor with the smallest O share,
+ * so thin strokes get the pure background as partner instead of another edge pixel.
  */
 export function blendEdges(rgba, width, height, dst, map, ovMask, dstOffset, fixedKeys, kMode = false) {
   if (!map || map.size === 0 || !ovMask) return null;
@@ -200,9 +200,9 @@ export function blendEdges(rgba, width, height, dst, map, ovMask, dstOffset, fix
 }
 
 /**
- * Erzeugt den Beschnitt, indem die Randpixel des Endformats nach aussen gespiegelt werden.
- * Ist der Beschnitt breiter als das Motiv, wird das letzte Pixel gestreckt.
- * buf: fullW x fullH x ch, Endformat liegt bei (b.l, b.t).
+ * Creates the bleed by mirroring the edge pixels of the trim size outward.
+ * If the bleed is wider than the motif, the last pixel is stretched.
+ * buf: fullW x fullH x ch, trim size sits at (b.l, b.t).
  */
 export function mirrorBleed(buf, fullW, fullH, ch, b) {
   const tw = fullW - b.l - b.r, th = fullH - b.t - b.b;
@@ -241,7 +241,7 @@ const latin = (s) => {
 const num = (v) => (Math.round(v * 1000) / 1000).toString();
 const hex2 = (b) => b.toString(16).padStart(2, "0");
 
-/** PDF-Textstring als UTF-16BE-Hexstring (Umlaute und Sonderzeichen sicher, kein Escaping noetig). */
+/** PDF text string as UTF-16BE hex string (umlauts and special characters safe, no escaping needed). */
 export function pdfText(s) {
   let h = "FEFF";
   for (const ch of String(s)) {
@@ -254,7 +254,7 @@ export function pdfText(s) {
   return `<${h.toUpperCase()}>`;
 }
 
-/** zlib-Deflate ueber die Compression-Streams-API (Browser und Node 18+). */
+/** zlib deflate via the Compression Streams API (browser and Node 18+). */
 export async function deflate(bytes) {
   const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate"));
   return new Uint8Array(await new Response(stream).arrayBuffer());
@@ -265,7 +265,7 @@ function pdfDate(d) {
   return `D:${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
 }
 
-/** Geometrie der PDF-Seite in Punkt (Ursprung unten links). Exportiert fuer Tests. */
+/** Geometry of the PDF page in points (origin bottom left). Exported for tests. */
 export function pdfGeometry({ width, height, dpi, bleed, cropMarks }) {
   const k = 72 / dpi;
   const bl = bleed.l * k, br = bleed.r * k, bt = bleed.t * k, bb = bleed.b * k;
@@ -273,7 +273,7 @@ export function pdfGeometry({ width, height, dpi, bleed, cropMarks }) {
   const trimW = imgW - bl - br, trimH = imgH - bt - bb;
   let mL = bl, mR = br, mT = bt, mB = bb, marks = null;
   if (cropMarks) {
-    // Marken beginnen ausserhalb des Beschnitts (mind. 3 mm vom Endformat), 5 mm lang, 1 mm Rand
+    // Marks start outside the bleed (at least 3 mm from the trim size), 5 mm long, 1 mm margin
     const off = Math.max(bl, br, bt, bb, 3 * MM);
     const len = 5 * MM;
     mL = mR = mT = mB = off + len + 1 * MM;
@@ -290,9 +290,9 @@ export function pdfGeometry({ width, height, dpi, bleed, cropMarks }) {
 }
 
 /**
- * Baut ein einseitiges PDF mit einem CMYK-Bild.
- * cmyk: Uint8Array width*height*4 (inkl. Beschnitt), bleed in Pixeln {t,r,b,l}.
- * icc: Uint8Array des Ausgabeprofils (optional, sonst DeviceCMYK ohne OutputIntent).
+ * Builds a single-page PDF with one CMYK image.
+ * cmyk: Uint8Array width*height*4 (incl. bleed), bleed in pixels {t,r,b,l}.
+ * icc: Uint8Array of the output profile (optional, otherwise DeviceCMYK without OutputIntent).
  */
 export async function buildPdf({ cmyk, width, height, dpi, bleed, cropMarks, icc, iccName, title, date = new Date() }) {
   if (cmyk.length !== width * height * 4) throw new Error(t("export.err.cmykSize"));
@@ -304,15 +304,15 @@ export async function buildPdf({ cmyk, width, height, dpi, bleed, cropMarks, icc
     const [x0, y0, x1, y1] = g.trim;
     const { off, len } = g.marks;
     const L = (ax, ay, bx, by) => `${num(ax)} ${num(ay)} m ${num(bx)} ${num(by)} l S\n`;
-    // Registrierfarbe C=M=Y=K=100 %, 0,25 pt
+    // Registration color C=M=Y=K=100 %, 0.25 pt
     content += "q\n0.25 w 0 J\n1 1 1 1 K\n";
     for (const y of [y0, y1]) {
-      content += L(x0 - off - len, y, x0 - off, y); // links
-      content += L(x1 + off, y, x1 + off + len, y); // rechts
+      content += L(x0 - off - len, y, x0 - off, y); // left
+      content += L(x1 + off, y, x1 + off + len, y); // right
     }
     for (const x of [x0, x1]) {
-      content += L(x, y0 - off - len, x, y0 - off); // unten
-      content += L(x, y1 + off, x, y1 + off + len); // oben
+      content += L(x, y0 - off - len, x, y0 - off); // bottom
+      content += L(x, y1 + off, x, y1 + off + len); // top
     }
     content += "Q\n";
   }
@@ -368,8 +368,8 @@ export async function buildPdf({ cmyk, width, height, dpi, bleed, cropMarks, icc
 // ---------- TIFF ----------
 
 /**
- * Baut ein unkomprimiertes CMYK-TIFF (8 bit, PhotometricInterpretation 5, InkSet 1),
- * Little Endian, mit eingebettetem ICC-Profil (Tag 34675) und Aufloesung in dpi.
+ * Builds an uncompressed CMYK TIFF (8 bit, PhotometricInterpretation 5, InkSet 1),
+ * little endian, with embedded ICC profile (tag 34675) and resolution in dpi.
  */
 export function buildTiff({ cmyk, width, height, dpi, icc, software = "CMYK-Export fuer Penpot" }) {
   if (cmyk.length !== width * height * 4) throw new Error(t("export.err.cmykSize"));
@@ -432,7 +432,7 @@ export function buildTiff({ cmyk, width, height, dpi, icc, software = "CMYK-Expo
     else if (val === "sw" && sw.length <= 4) head.set(sw, e + 8);
     else v.setUint32(e + 8, at[val], true);
   });
-  v.setUint32(10 + entries.length * 12, 0, true); // kein weiteres IFD
+  v.setUint32(10 + entries.length * 12, 0, true); // no further IFD
 
   for (let c = 0; c < 4; c++) v.setUint16(at.bps + c * 2, 8, true);
   for (const k of ["xres", "yres"]) { v.setUint32(at[k], Math.round(dpi * 100), true); v.setUint32(at[k] + 4, 100, true); }

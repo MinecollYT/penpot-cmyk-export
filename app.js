@@ -1,4 +1,4 @@
-// Plugin-Oberflaeche: Softproof, Overrides, Warnungen und Export als CMYK-PDF (Vektor oder Pixel) und TIFF.
+// Plugin UI: soft proof, overrides, warnings and export as CMYK PDF (vector or pixel) and TIFF.
 import { instantiate } from "./lib/lcms.js";
 import * as X from "./export.js";
 import * as V from "./pdf-vector.js";
@@ -7,9 +7,9 @@ import { t, lang, locale, setLang, applyI18n } from "./i18n.js";
 const FLAG_BPC = 0x2000;
 const INTENT_RELATIVE = 1;
 const INTENT_ABSOLUTE = 3;
-const MAX_OUT_PX = 40e6; // Ausgabe inkl. Beschnitt (~160 MB RGBA + 160 MB CMYK)
-const MAX_SRC_PX = 60e6; // PNG aus Penpot
-const MAX_SIDE = 32767; // Canvas-Grenze der Browser
+const MAX_OUT_PX = 40e6; // output incl. bleed (~160 MB RGBA + 160 MB CMYK)
+const MAX_SRC_PX = 60e6; // PNG from Penpot
+const MAX_SIDE = 32767; // browser canvas limit
 const EXPORT_TIMEOUT = 180000;
 const DASH = "–";
 
@@ -22,7 +22,7 @@ const pct = (v) => t("pct", { n: v });
 const setTheme = (t) => { document.documentElement.dataset.theme = t === "light" ? "light" : "dark"; };
 setTheme(new URLSearchParams(location.search).get("theme"));
 
-// ---------- Einstellungen ----------
+// ---------- Settings ----------
 const DEFAULTS = {
   intent: 1, bpc: true, kOnly: true, hideGuides: true, paper: false, unit: "mm", wholeBoard: true,
   bleed: { t: 3 / 25.4, b: 3 / 25.4, l: 3 / 25.4, r: 3 / 25.4 }, cropMarks: true,
@@ -39,19 +39,19 @@ function readStored() {
   try { return JSON.parse(localStorage.getItem("cmyk-export-settings") || "{}") || {}; } catch { return {}; }
 }
 function store() {
-  try { localStorage.setItem("cmyk-export-settings", JSON.stringify(settings)); } catch { /* privat */ }
+  try { localStorage.setItem("cmyk-export-settings", JSON.stringify(settings)); } catch { /* private mode */ }
 }
 
-// ---------- Zustand ----------
+// ---------- State ----------
 let lcms = null, srgb = 0;
 let profile = null; // { handle, bytes, name }
 let xf = null;
-let kLut = null; // Grauwert -> K fuer "Schwarz und Grau nur auf K"
+let kLut = null; // gray value -> K for "black and gray on K only"
 let target = null; // { id, name, width, height }
 let preview = null; // { id, rgba, w, h }
-let sizeIn = null; // { w, h } in Zoll, Ausgabegroesse ohne Beschnitt
+let sizeIn = null; // { w, h } in Zoll, output size without bleed
 let overrides = []; // { hex, cmyk:[c,m,y,k] in %, edited, auto }
-let selColors = []; // Volltonfarben der aktuellen Auswahl (Hex)
+let selColors = []; // solid colors of the current selection (hex)
 let split = 50;
 let renderToken = 0;
 let exporting = false;
@@ -65,7 +65,7 @@ function setStatus(text, cls = "") {
   el.className = "status " + cls;
 }
 
-// ---------- Farbmathematik ----------
+// ---------- Color math ----------
 const LIN = new Float32Array(256).map((_, i) => {
   const c = i / 255;
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
@@ -92,9 +92,9 @@ function hexToRgb(hex) {
 }
 const toHex = (rgb) => "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase();
 
-// ---------- Profil und Transformationen ----------
+// ---------- Profile and transforms ----------
 function openProfile(bytes) {
-  // Ueber den WASM-Heap statt cwrap("array"): das legt die Daten auf den kleinen Stack
+  // Via the WASM heap instead of cwrap("array"): that would put the data on the small stack
   const ptr = lcms._malloc(bytes.length);
   if (!ptr) return 0;
   lcms.HEAPU8.set(bytes, ptr);
@@ -125,7 +125,7 @@ function setProfile(bytes, fileName) {
   $("profileName").textContent = t("profile.active", { name });
 }
 
-// ---------- Pro Board speichern (Plugin-Daten am Board in der Penpot-Datei) ----------
+// ---------- Save per board (plugin data on the board in the Penpot file) ----------
 const SCHEMA = 1;
 const BOARD_KEYS = ["intent", "bpc", "kOnly", "hideGuides", "paper", "unit", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtVec", "fmtPdf", "fmtTiff", "fit", "boardBleedOn", "boardBleedCrop"];
 let boardId = null, boardName = "", boardHasData = false, boardLoading = false, sizeCustom = false;
@@ -148,7 +148,7 @@ function serializeBoard() {
   return JSON.stringify(o);
 }
 
-// Validiert gespeicherte Daten; gibt nur geprueft gueltige Felder zurueck, kaputte Daten ergeben null
+// Validates saved data; returns only fields verified as valid, corrupt data yields null
 function parseBoard(str) {
   if (typeof str !== "string" || !str || str.length > 20000) return null;
   let o;
@@ -292,9 +292,9 @@ function bindBoardUI() {
   });
 }
 
-// ---------- Profilkatalog ----------
-// file: liegt in profiles/ (Lizenzen siehe profiles/LICENSES.md, Dateien unveraendert mit Originalnamen).
-// get: darf laut Lizenz nicht mitgeliefert werden, Nutzer laedt es selbst und waehlt die Datei aus.
+// ---------- Profile catalog ----------
+// file: lives in profiles/ (licenses see profiles/LICENSES.md, files unchanged with original names).
+// get: may not be bundled per its license, the user downloads it and picks the file.
 const ECI = { links: [["ECI", "https://www.eci.org/doku.php?id=en:downloads"]] };
 const ADOBE = { links: [["Adobe (Windows)", "https://www.adobe.com/support/downloads/iccprofiles/iccprofiles_win.html"], ["Adobe (Mac)", "https://www.adobe.com/support/downloads/iccprofiles/iccprofiles_mac.html"]] };
 const PROFILES = {
@@ -347,7 +347,7 @@ const CUSTOM = "custom";
 const keyOf = (value) => String(value || "").replace(/^q:/, "");
 const profileCache = new Map();
 let profileSeq = 0;
-let profileValue = ""; // zuletzt erfolgreich gewaehlter Eintrag (fuer Abbruch im Datei-Dialog)
+let profileValue = ""; // last successfully selected entry (for cancel in the file dialog)
 
 function buildProfileSelect() {
   const sel = $("profileSel");
@@ -378,10 +378,10 @@ async function chooseProfile(value, { fromUser = false } = {}) {
   const sel = $("profileSel");
   profileHint(value);
   if (!p || !p.file) {
-    ++profileSeq; // laufenden Download nicht mehr anwenden
+    ++profileSeq; // do not apply the running download anymore
     $("profileName").textContent = profile ? t("profile.active", { name: profile.name }) : t("profile.none");
-    // Eigenes Profil: gleich den Datei-Dialog, bei Abbruch zurueck zur vorherigen Wahl.
-    // Nicht enthaltenes Profil: erst Hinweis mit Bezugsquelle, Datei ueber den Button.
+    // Custom profile: open the file dialog right away, on cancel go back to the previous choice.
+    // Profile not bundled: show a hint with the source first, file via the button.
     if (fromUser && value === CUSTOM) $("profileFile").click();
     return;
   }
@@ -438,7 +438,7 @@ function rebuildTransforms() {
     toScreen: settings.paper
       ? lcms.cmsCreateTransform(p, CMYK8, srgb, RGB8, INTENT_ABSOLUTE, 0)
       : lcms.cmsCreateTransform(p, CMYK8, srgb, RGB8, INTENT_RELATIVE, FLAG_BPC),
-    // Hin- und Rueckweg fuer die Gamut-Pruefung
+    // Round trip for the gamut check
     toCmykRel: lcms.cmsCreateTransform(srgb, RGB8, p, CMYK8, INTENT_RELATIVE, FLAG_BPC),
     toScreenRel: lcms.cmsCreateTransform(p, CMYK8, srgb, RGB8, INTENT_RELATIVE, FLAG_BPC),
   };
@@ -474,13 +474,13 @@ function isOutOfGamut(rgb) {
   return deltaE(rgb[0], rgb[1], rgb[2], rt[0], rt[1], rt[2]) > settings.tolerance;
 }
 
-// Schwarz/Grau nur auf K, Overrides und Kantenpixel auf die umgerechneten CMYK-Daten anwenden (Vorschau und Export)
+// Apply black/gray on K only, overrides and edge pixels to the converted CMYK data (preview and export)
 function applyCorrections(rgba, w, h, cmyk, dstOffset, fixedKeys) {
   let map = overrideMap();
   const kMask = settings.kOnly && kLut ? X.applyKOnly(rgba, w, h, cmyk, kLut, dstOffset) : null;
   let mask = X.applyOverrides(rgba, w, h, cmyk, map, dstOffset);
   if (kMask) {
-    // Schwarz als Mischpartner, damit Kanten von Schwarz auf Farbe auch nur K aus dem Schwarz bekommen
+    // Black as blend partner so edges from black to color also get only K from the black
     if (!map.has(0)) { map = new Map(map); map.set(0, Uint8Array.of(0, 0, 0, 255)); }
     if (mask) for (let p = 0; p < mask.length; p++) { if (!mask[p]) mask[p] = kMask[p]; }
     else mask = kMask;
@@ -488,7 +488,7 @@ function applyCorrections(rgba, w, h, cmyk, dstOffset, fixedKeys) {
   return X.blendEdges(rgba, w, h, cmyk, map, mask, dstOffset, fixedKeys, !!kMask);
 }
 
-// Korrigiert: Nutzer hat eigene CMYK-Werte gesetzt, die vom berechneten Profilwert abweichen
+// Corrected: user set own CMYK values that differ from the computed profile value
 function isFixed(o) {
   const rgb = hexToRgb(o.hex);
   if (!o.edited || !rgb || o.cmyk.some((v) => !Number.isFinite(v))) return false;
@@ -512,7 +512,7 @@ function recomputeAutoOverrides() {
   }
 }
 
-// Automatische Zeilen aus der Auswahl nur bei gesetztem Haken; manuelle und geaenderte Zeilen bleiben immer
+// Automatic rows from the selection only when the checkbox is set; manual and edited rows always stay
 function mergeSelectionColors() {
   const kept = overrides.filter((o) => o.edited);
   const seen = new Set(kept.map((o) => (o.hex || "").toUpperCase()));
@@ -525,7 +525,7 @@ function mergeSelectionColors() {
     kept.push({ hex, cmyk: profileCmyk(rgb), edited: false, auto: true });
   }
   const sig = (list) => list.map((o) => o.hex + (o.edited ? "*" : "")).join();
-  if (sig(kept) === sig(overrides)) return; // nichts neu, Eingaben nicht stoeren
+  if (sig(kept) === sig(overrides)) return; // nothing new, do not disturb inputs
   overrides = kept;
   renderOverrides();
 }
@@ -555,7 +555,7 @@ function renderOverrides() {
       if (!c) return;
       o.hex = toHex(c);
       o.edited = true;
-      if (fromPicker) hex.value = o.hex; // Hex-Feld nicht beim Tippen überschreiben
+      if (fromPicker) hex.value = o.hex; // do not overwrite the hex field while typing
       swatch.value = o.hex.toLowerCase();
       updateGamutMark();
       schedulePreview();
@@ -600,7 +600,7 @@ function renderOverrides() {
   });
 }
 
-// ---------- Vorschau ----------
+// ---------- Preview ----------
 let previewTimer = 0;
 function schedulePreview() {
   clearTimeout(previewTimer);
@@ -614,7 +614,7 @@ async function loadPreview(msg) {
   const w = bmp.width, h = bmp.height;
   const c = new OffscreenCanvas(w, h);
   const ctx = c.getContext("2d", { willReadFrequently: true });
-  ctx.fillStyle = "#ffffff"; // Transparenz = Papier
+  ctx.fillStyle = "#ffffff"; // transparency = paper
   ctx.fillRect(0, 0, w, h);
   ctx.drawImage(bmp, 0, 0);
   bmp.close();
@@ -653,7 +653,7 @@ async function renderPreview() {
   const screen = new Uint8Array(n * 3);
   await X.transformRows(lcms, xf.toScreen, { src: cmyk, srcStride: 4, inCh: 4, width: w, height: h, dst: screen, outCh: 3, yieldEvery: false });
 
-  // Farbauftrag
+  // Ink coverage
   const tacLimit255 = (settings.tacLimit / 100) * 255;
   const tacMask = settings.overlay === "tac" ? new Uint8Array(n) : null;
   let tacMax = 0;
@@ -663,7 +663,7 @@ async function renderPreview() {
     if (tacMask && t > tacLimit255) tacMask[p] = 1;
   }
 
-  // Gamut: Hin- und Rueckweg relativ farbmetrisch, Abweichung als Delta E
+  // Gamut: round trip relative colorimetric, deviation as Delta E
   const rel = new Uint8Array(n * 4), rt = new Uint8Array(n * 3);
   await X.transformRows(lcms, xf.toCmykRel, { src: rgba, srcStride: 4, inCh: 3, width: w, height: h, dst: rel, outCh: 4, yieldEvery: false });
   await X.transformRows(lcms, xf.toScreenRel, { src: rel, srcStride: 4, inCh: 4, width: w, height: h, dst: rt, outCh: 3, yieldEvery: false });
@@ -674,8 +674,8 @@ async function renderPreview() {
   let gamutOut = 0;
   for (let p = 0, i = 0, j = 0; p < n; p++, i += 4, j += 3) {
     const key = (rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2];
-    if (fixedKeys.has(key)) continue; // vom Nutzer korrigiert (exakte Override-Farbe)
-    if (edge && edge[p] === 2) { edgeFixed++; continue; } // Kantenpixel einer korrigierten Farbe
+    if (fixedKeys.has(key)) continue; // corrected by the user (exact override color)
+    if (edge && edge[p] === 2) { edgeFixed++; continue; } // edge pixel of a corrected color
     let out = cache.get(key);
     if (out === undefined) {
       out = deltaE(rgba[i], rgba[i + 1], rgba[i + 2], rt[j], rt[j + 1], rt[j + 2]) > settings.tolerance;
@@ -727,7 +727,7 @@ function clearPreview(text) {
   if (!$("zoom").hidden) closeZoom();
 }
 
-// Bild in die Buehne einpassen
+// Fit image into the stage
 function layoutFrame() {
   if (!preview) return;
   const stage = $("stage");
@@ -740,7 +740,7 @@ function layoutFrame() {
 }
 new ResizeObserver(layoutFrame).observe($("stage"));
 
-// ---------- Trenner ----------
+// ---------- Divider ----------
 function setSplit(v) {
   split = Math.round(Math.min(100, Math.max(0, v)));
   $("orig").style.clipPath = `inset(0 ${100 - split}% 0 0)`;
@@ -764,12 +764,12 @@ function sliderKeys(e) {
   return true;
 }
 
-// Pipette: EyeDropper (ganzer Bildschirm, auch Penpot-Canvas), sonst Klick in die Vorschau
+// Eyedropper: EyeDropper API (whole screen, incl. Penpot canvas), otherwise click in the preview
 let pickCb = null;
 async function pickColor(cb, btn) {
   if (window.EyeDropper) {
     try { const r = await new EyeDropper().open(); cb(r.sRGBHex); return; }
-    catch (e) { if (e && e.name === "AbortError") return; } // im iframe evtl. gesperrt: Fallback
+    catch (e) { if (e && e.name === "AbortError") return; } // may be blocked in the iframe: fallback
   }
   pickCb = (h) => { cb(h); btn.focus(); };
   $("frame").classList.add("picking");
@@ -777,7 +777,7 @@ async function pickColor(cb, btn) {
 }
 function bindPicker() {
   const frame = $("frame"), stage = $("stage"), loupe = $("loupe");
-  const N = 11, Z = 10; // 11x11 Bildpixel, je 10 px groß
+  const N = 11, Z = 10; // 11x11 image pixels, 10 px each
   loupe.width = loupe.height = N * Z;
   const lctx = loupe.getContext("2d");
   const at = (e) => {
@@ -791,14 +791,14 @@ function bindPicker() {
     if (x < 0 || y < 0 || x >= c.width || y >= c.height) { loupe.hidden = true; return; }
     const h = (N - 1) / 2;
     lctx.imageSmoothingEnabled = false;
-    lctx.fillStyle = "#808080"; lctx.fillRect(0, 0, N * Z, N * Z); // außerhalb des Bildes
+    lctx.fillStyle = "#808080"; lctx.fillRect(0, 0, N * Z, N * Z); // outside the image
     lctx.drawImage(c, x - h, y - h, N, N, 0, 0, N * Z, N * Z);
     lctx.lineWidth = 2;
     lctx.strokeStyle = "#000"; lctx.strokeRect(h * Z - 1, h * Z - 1, Z + 2, Z + 2);
     lctx.strokeStyle = "#fff"; lctx.strokeRect(h * Z + 1, h * Z + 1, Z - 2, Z - 2);
     const d = c.getContext("2d").getImageData(x, y, 1, 1).data;
     setStatus(toHex([d[0], d[1], d[2]]));
-    // Lupe oben rechts vom Cursor, an Stage-Rändern umklappen
+    // Magnifier at the top right of the cursor, flip at stage edges
     const sr = stage.getBoundingClientRect(), L = N * Z + 4, gap = 16;
     let lx = e.clientX - sr.left + gap, ly = e.clientY - sr.top - gap - L;
     if (lx + L > sr.width) lx = e.clientX - sr.left - gap - L;
@@ -840,9 +840,9 @@ function bindDivider() {
   setSplit(split);
 }
 
-// ---------- Grosse Ansicht ----------
-// zoom = Geraetepixel pro Bildpixel (1 = 100 %), ox/oy = Bildposition in CSS-Pixeln
-const HIRES_MAX = 4096; // laengste Kante, gleiche Grenze wie in plugin.js
+// ---------- Large view ----------
+// zoom = device pixels per image pixel (1 = 100 %), ox/oy = image position in CSS pixels
+const HIRES_MAX = 4096; // longest edge, same limit as in plugin.js
 const PREVIEW_MAX = 1400;
 const Z = { loading: false, zoom: 1, ox: 0, oy: 0, w: 0, h: 0, returnFocus: null, hires: false, bigWindow: false, canResize: false };
 const dpr = () => window.devicePixelRatio || 1;
@@ -857,14 +857,14 @@ function zoomLayout() {
   const v = $("zoomView"), f = $("zoomFrame");
   const vw = v.clientWidth, vh = v.clientHeight;
   const fw = (Z.w * Z.zoom) / dpr(), fh = (Z.h * Z.zoom) / dpr();
-  // Kleiner als die Flaeche: zentrieren, sonst Raender nicht ins Leere ziehen lassen
+  // Smaller than the area: center, otherwise do not let edges be dragged into empty space
   Z.ox = fw <= vw ? (vw - fw) / 2 : Math.min(0, Math.max(vw - fw, Z.ox));
   Z.oy = fh <= vh ? (vh - fh) / 2 : Math.min(0, Math.max(vh - fh, Z.oy));
   f.style.width = `${fw}px`;
   f.style.height = `${fh}px`;
   f.style.transform = `translate(${Math.round(Z.ox)}px, ${Math.round(Z.oy)}px)`;
   f.classList.toggle("pixel", Z.zoom >= 2);
-  // Griff in der Mitte des sichtbaren Ausschnitts halten
+  // Keep the handle in the middle of the visible area
   const top = Math.max(0, -Z.oy), bottom = Math.min(fh, vh - Z.oy);
   $("zGrip").style.top = `${(top + bottom) / 2}px`;
   $("zoomLevel").textContent = pct(Math.round(Z.zoom * 100));
@@ -878,7 +878,7 @@ function zoomTo(z, cx, cy) {
   const v = $("zoomView");
   if (cx === undefined) { cx = v.clientWidth / 2; cy = v.clientHeight / 2; }
   const nz = Math.min(16, Math.max(zoomMin(), z));
-  // Punkt unter dem Zeiger bleibt stehen
+  // Point under the pointer stays fixed
   const ix = (cx - Z.ox) / Z.zoom, iy = (cy - Z.oy) / Z.zoom;
   Z.ox = cx - ix * nz;
   Z.oy = cy - iy * nz;
@@ -888,13 +888,13 @@ function zoomTo(z, cx, cy) {
 
 const zoomFit = () => { Z.zoom = zoomFitValue(); zoomLayout(); };
 
-// Kopiert die aktuelle Vorschau in die grosse Ansicht
+// Copies the current preview into the large view
 function zoomSync() {
   if ($("zoom").hidden || !preview) return;
   const a = $("zOrig"), b = $("zProof");
   const { w, h } = preview;
   if (Z.w && (Z.w !== w || Z.h !== h)) {
-    // Neue Aufloesung: gleiche Darstellungsgroesse behalten
+    // New resolution: keep the same display size
     Z.zoom *= Z.w / w;
   }
   const first = !Z.w;
@@ -932,7 +932,7 @@ function closeZoom() {
 
 function toggleWindow() {
   Z.bigWindow = !Z.bigWindow;
-  // Penpot begrenzt selbst auf die Fenstergroesse minus Rand
+  // Penpot itself limits to the window size minus margin
   send({ type: "resize", big: Z.bigWindow });
   $("zoomWin").textContent = Z.bigWindow ? t("zoom.windowShrink") : t("zoom.windowEnlarge");
   $("zoomWin").setAttribute("aria-pressed", String(Z.bigWindow));
@@ -960,7 +960,7 @@ function bindZoom() {
     zoomTo(Z.zoom * Math.pow(1.0015, -dy), e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
 
-  // Ziehen am Trenner = Vergleich, sonst Ausschnitt verschieben
+  // Dragging the divider = compare, otherwise pan the view
   let drag = null;
   v.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
@@ -998,7 +998,7 @@ function bindZoom() {
   $("zoom").addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); closeZoom(); return; }
     if (e.key === "Tab") {
-      // Fokus in der Ansicht halten
+      // Keep focus in the view
       const items = [...$("zoom").querySelectorAll("button:not([disabled]):not([hidden]), [tabindex='0']")];
       const i = items.indexOf(document.activeElement);
       if (e.shiftKey && i <= 0) { items[items.length - 1].focus(); e.preventDefault(); }
@@ -1014,16 +1014,16 @@ function bindZoom() {
   new ResizeObserver(() => { if (!$("zoom").hidden) zoomLayout(); }).observe(v);
 }
 
-// ---------- Layout / Groessen ----------
+// ---------- Layout / sizes ----------
 const round = (v, unit) => {
   const d = unit === "px" ? 1 : unit === "in" ? 3 : 2;
   return Math.round(v * 10 ** d) / 10 ** d;
 };
 
-// Board enthaelt den Beschnitt schon: Endformat = Board minus 2x Beschnitt, keine Spiegelung
+// Board already contains the bleed: trim size = board minus 2x bleed, no mirroring
 const boardBleedActive = () => !!(settings.boardBleedOn && target && target.width > 0 && target.height > 0);
 
-/** Endformat in Zoll (ohne Beschnitt) oder null. */
+/** Trim size in inches (without bleed) or null. */
 function finalSize() {
   if (boardBleedActive()) {
     const w = target.width / 96 - 2 * settings.boardBleed, h = target.height / 96 - 2 * settings.boardBleed;
@@ -1061,14 +1061,14 @@ function sizeFromTarget() {
   showSizes();
 }
 
-/** Berechnet die Ausgabegeometrie in Pixeln. */
+/** Computes the output geometry in pixels. */
 function outputPlan() {
   const fs = finalSize();
   if (!fs || !(fs.w > 0) || !(fs.h > 0)) return null;
   const dpi = settings.dpi;
   const inBoard = boardBleedActive();
   const bbPx = inBoard ? Math.max(0, Math.round(settings.boardBleed * dpi)) : 0;
-  // Board-Modus: Seite = Board-Groesse in Pixeln, Endformat = Board minus 2x Beschnitt (pixelgenau)
+  // Board mode: page = board size in pixels, trim size = board minus 2x bleed (pixel-exact)
   const trimW = inBoard ? Math.round((target.width / 96) * dpi) - 2 * bbPx : Math.max(1, Math.round(fs.w * dpi));
   const trimH = inBoard ? Math.round((target.height / 96) * dpi) - 2 * bbPx : Math.max(1, Math.round(fs.h * dpi));
   if (!(trimW > 0 && trimH > 0)) return null;
@@ -1082,7 +1082,7 @@ function outputPlan() {
 
 const mmTxt = (inch) => fmt(inch * 25.4, 2);
 
-/** Hinweis zum Einpassen/Beschneiden bei abweichendem Seitenverhaeltnis, "" wenn passend. */
+/** Hint about fitting/cropping when the aspect ratio differs, "" if it matches. */
 function fitNote(plan) {
   if (!plan || plan.inBoard || !target || !(target.width > 0 && target.height > 0)) return "";
   const f = X.fitImage(target.width, target.height, plan.trimW, plan.trimH, settings.fit);
@@ -1160,7 +1160,7 @@ function download(blob, name) {
   return url;
 }
 
-// Vektor-PDF: Penpot liefert ein RGB-PDF, pdf-vector.js schreibt die Farben auf CMYK um
+// Vector PDF: Penpot delivers an RGB PDF, pdf-vector.js rewrites the colors to CMYK
 async function exportVector(target, prof) {
   setStatus(t("export.status.vecRender", { name: target.name }));
   let bytes;
@@ -1178,7 +1178,7 @@ async function exportVector(target, prof) {
 }
 
 function showDone(links, notes) {
-  // Sichtbare Links als Rueckfall, falls der automatische Download blockiert wurde
+  // Visible links as fallback in case the automatic download was blocked
   const st = $("status");
   st.textContent = [t("export.done"), ...new Set(notes), t("export.fallbackDownload") + " "].join(" ");
   st.className = "status ok";
@@ -1218,8 +1218,8 @@ async function doExport() {
       }
     }
     if (!rasterPdf && !settings.fmtTiff) return showDone(links, notes);
-    // Board-Modus: das Board deckt Endformat + 2x bbPx ab und wird unveraendert skaliert.
-    // Sonst wird es ins Endformat eingepasst bzw. beschnitten und der Beschnitt gespiegelt.
+    // Board mode: the board covers trim size + 2x bbPx and is scaled unchanged.
+    // Otherwise it is fitted or cropped to the trim size and the bleed is mirrored.
     const boardW = trimW + 2 * bbPx, boardH = trimH + 2 * bbPx;
     const fit0 = inBoard ? { w: boardW } : X.fitImage(exportTarget.width, exportTarget.height, trimW, trimH, settings.fit);
     let scale = (fit0.w / exportTarget.width) * settings.scaleFactor;
@@ -1235,12 +1235,12 @@ async function doExport() {
 
     setStatus(t("export.status.prepare"));
     const bmp = await createImageBitmap(new Blob([bytes], { type: "image/png" }), { colorSpaceConversion: "none" });
-    // Zeichenflaeche: Board-Modus = ganze Seite, sonst nur Endformat
+    // Canvas: board mode = whole page, otherwise trim size only
     const cw = inBoard ? fullW : trimW, ch = inBoard ? fullH : trimH;
     const ox = inBoard ? 0 : b.l, oy = inBoard ? 0 : b.t;
     let rect;
     if (inBoard) {
-      const cut = bbPx - b.l; // 0: Beschnitt ausgeben, bbPx: Beschnitt abschneiden
+      const cut = bbPx - b.l; // 0: output bleed, bbPx: cut off bleed
       rect = { x: -cut, y: -cut, w: boardW, h: boardH };
     } else {
       rect = X.fitImage(bmp.width, bmp.height, trimW, trimH, settings.fit);
@@ -1255,7 +1255,7 @@ async function doExport() {
     ctx.drawImage(bmp, rect.x, rect.y, rect.w, rect.h);
     bmp.close();
     let rgba = ctx.getImageData(0, 0, cw, ch).data;
-    canvas.width = canvas.height = 1; // Speicher freigeben
+    canvas.width = canvas.height = 1; // free memory
 
     const cmyk = new Uint8Array(fullW * fullH * 4);
     const dstOffset = (y) => ((y + oy) * fullW + ox) * 4;
@@ -1286,7 +1286,7 @@ async function doExport() {
   }
 }
 
-// ---------- Bedienelemente ----------
+// ---------- Controls ----------
 function bindUI() {
   buildProfileSelect();
   const simple = ["intent", "bpc", "kOnly", "hideGuides", "paper", "wholeBoard", "cropMarks", "overlay", "overlayColor", "tolerance", "tacLimit", "dpi", "scaleFactor", "fmtVec", "fmtPdf", "fmtTiff", "unit", "fit", "boardBleedOn", "boardBleedCrop"];
@@ -1364,7 +1364,7 @@ function bindUI() {
   const sel = $("profileSel");
   sel.addEventListener("change", () => { if (lcms) chooseProfile(sel.value, { fromUser: true }); });
   $("loadProfile").addEventListener("click", () => $("profileFile").click());
-  // Nur "Eigenes" zuruecksetzen; bei nicht enthaltenen Profilen bleibt der Hinweis stehen
+  // Only reset "Custom"; for non-bundled profiles the hint stays
   const revert = () => { if (sel.value === CUSTOM && profileValue) { sel.value = profileValue; profileHint(sel.value); } };
   $("profileFile").addEventListener("cancel", revert);
   $("profileFile").addEventListener("change", async (e) => {
@@ -1372,9 +1372,9 @@ function bindUI() {
     e.target.value = "";
     if (!file || !lcms) { revert(); return; }
     try {
-      ++profileSeq; // laufende Ladevorgaenge verwerfen
+      ++profileSeq; // discard running loads
       setProfile(new Uint8Array(await file.arrayBuffer()), file.name);
-      // Eigene Dateien werden nicht gespeichert: beim naechsten Start gilt wieder das Standardprofil
+      // Custom files are not saved: the default profile applies again on the next start
       profileValue = sel.value;
       profileChanged();
     } catch (err) {
@@ -1396,9 +1396,9 @@ function updateSelColorsLabel() {
   $("selColors").disabled = !target;
 }
 
-// ---------- Nachrichten von Penpot ----------
+// ---------- Messages from Penpot ----------
 window.addEventListener("message", (event) => {
-  if (event.source !== window.parent) return; // nur der Penpot-Rahmen darf senden
+  if (event.source !== window.parent) return; // only the Penpot frame may send
   const msg = event.data;
   if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
   switch (msg.type) {
@@ -1422,7 +1422,7 @@ window.addEventListener("message", (event) => {
       if (changed && !(sizeCustom && !newBoard)) sizeFromTarget();
       if (bid) boardName = String(msg.boardName || "");
       if (newBoard && bid) {
-        flushSave(); // offene Aenderung noch am alten Board speichern
+        flushSave(); // save pending change on the old board
         boardId = bid;
         const d = parseBoard(msg.saved);
         boardHasData = !!d;
@@ -1469,14 +1469,14 @@ window.addEventListener("message", (event) => {
   }
 });
 
-/** Fehlertext vom Plugin: bekannte Codes uebersetzen, sonst Originaltext. */
+/** Error text from the plugin: translate known codes, otherwise original text. */
 function pluginMsg(msg) {
   const k = "plugin.err." + msg.code;
   if (typeof msg.code === "string" && t(k) !== k) return t(k);
   return msg.message ? String(msg.message) : "";
 }
 
-/** Alle Texte nach Sprachwechsel neu setzen, ohne Zustand zu verlieren. */
+/** Reset all texts after a language change without losing state. */
 function relabel() {
   applyI18n(document);
   document.title = t("app.title");
@@ -1514,9 +1514,9 @@ async function init() {
   }
   srgb = lcms.cmsCreate_sRGBProfile();
   send({ type: "ready", wholeBoard: settings.wholeBoard });
-  // Gemerkte Wahl nur, wenn sie ein mitgeliefertes Profil ist; eigene Dateien werden nicht gespeichert
+  // Remembered choice only if it is a bundled profile; custom files are not saved
   const stored = String(settings.profileKey || "");
-  // ponytail: kein Standardprofil, der Nutzer entscheidet bewusst
+  // ponytail: no default profile, the user decides deliberately
   if (PROFILES[keyOf(stored)]?.file) await chooseProfile(stored);
   else { $("profileSel").value = ""; profileHint(""); }
   if (!profile) setStatus(t("profile.status.choose"), "warn");

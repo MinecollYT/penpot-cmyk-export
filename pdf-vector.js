@@ -1,16 +1,16 @@
-// Vektor-PDF nach CMYK: nimmt das RGB-PDF aus Penpot (Chromium/Skia) und schreibt die Farben um.
-// Texte, Pfade und Schriften bleiben Vektor. Volltonfarben (rg/RG, sc/scn in RGB) werden per lcms
-// mit dem Ausgabeprofil umgerechnet, Bilder (Flate, JPEG) pixelweise, Verlaeufe (Funktionstyp 2/3)
-// ueber Stuetzstellen. Was sich nicht sicher umschreiben laesst, meldet { ok: false, reason } und
-// die Oberflaeche faellt auf den Pixel-Export zurueck. Keine externen Bibliotheken.
-// Laeuft im Browser (Plugin-UI) und in Node 18+ (Tests).
+// Vector PDF to CMYK: takes the RGB PDF from Penpot (Chromium/Skia) and rewrites the colors.
+// Text, paths and fonts stay vector. Solid colors (rg/RG, sc/scn in RGB) are converted via lcms
+// with the output profile, images (Flate, JPEG) pixel by pixel, gradients (function type 2/3)
+// via sample points. Anything that cannot be rewritten safely reports { ok: false, reason } and
+// the UI falls back to the pixel export. No external libraries.
+// Runs in the browser (plugin UI) and in Node 18+ (tests).
 import { transformRows, pdfGeometry } from "./export.js";
 
-// ---------- PDF-Objektmodell ----------
+// ---------- PDF object model ----------
 export class PName { constructor(n) { this.n = n; } }
 export class PRef { constructor(n, g = 0) { this.n = n; this.g = g; } }
-class PStr { constructor(s) { this.s = s; } } // Bytes als Latin-1-String
-class PRaw { constructor(s) { this.s = s; } } // wird unveraendert geschrieben
+class PStr { constructor(s) { this.s = s; } } // bytes as Latin-1 string
+class PRaw { constructor(s) { this.s = s; } } // written unchanged
 class PStream { constructor(dict, data) { this.dict = dict; this.data = data; } }
 class Unsupported extends Error { constructor(code, detail = "") { super(code + (detail ? ": " + detail : "")); this.code = code; this.detail = detail; } }
 
@@ -30,26 +30,26 @@ function toBytes(s) {
   return out;
 }
 
-/** Lexer ueber einen Latin-1-String (Datei oder dekodierter Inhaltsstrom). */
+/** Lexer over a Latin-1 string (file or decoded content stream). */
 class Lexer {
   constructor(s, pos = 0) { this.s = s; this.pos = pos; }
   skip() {
     const s = this.s;
     for (;;) {
       while (this.pos < s.length && WS(s.charCodeAt(this.pos))) this.pos++;
-      if (s.charCodeAt(this.pos) === 37) { // Kommentar
+      if (s.charCodeAt(this.pos) === 37) { // comment
         while (this.pos < s.length && s[this.pos] !== "\n" && s[this.pos] !== "\r") this.pos++;
       } else return;
     }
   }
-  /** Naechstes Token: { t, v, start, end } oder null am Ende. */
+  /** Next token: { t, v, start, end } or null at the end. */
   next() {
     this.skip();
     const s = this.s, start = this.pos;
     if (start >= s.length) return null;
     const c = s.charCodeAt(start);
     const tok = (t, v, end) => { this.pos = end; return { t, v, start, end }; };
-    if (c === 40) { // (Literal-String)
+    if (c === 40) { // (literal string)
       let depth = 1, i = start + 1, out = "";
       while (i < s.length && depth) {
         const ch = s[i];
@@ -94,19 +94,19 @@ class Lexer {
     }
     let i = start;
     while (i < s.length && !WS(s.charCodeAt(i)) && !DELIM(s.charCodeAt(i))) i++;
-    if (i === start) i++; // einzelnes unerwartetes Zeichen
+    if (i === start) i++; // single unexpected character
     const w = s.slice(start, i);
     if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(w)) return tok("num", Number(w), i);
     return tok("kw", w, i);
   }
 }
 
-/** Liest ein Objekt ab dem aktuellen Token (fuer Dateiobjekte und Operanden). */
+/** Reads an object starting at the current token (for file objects and operands). */
 function parseValue(lx, tok) {
   if (!tok) throw new Unsupported("parse", "eof");
   switch (tok.t) {
     case "num": {
-      // Referenz "n g R"?
+      // Reference "n g R"?
       const save = lx.pos;
       if (Number.isInteger(tok.v) && tok.v >= 0) {
         const t2 = lx.next();
@@ -143,15 +143,15 @@ function parseValue(lx, tok) {
       if (tok.v === "true") return true;
       if (tok.v === "false") return false;
       if (tok.v === "null") return null;
-      return new PRaw(tok.v); // Operator (nur in Inhaltsstroemen relevant)
+      return new PRaw(tok.v); // operator (only relevant in content streams)
     default:
       throw new Unsupported("parse", tok.t);
   }
 }
 
-// ---------- Datei lesen ----------
+// ---------- Read file ----------
 
-/** Liest alle Objekte eines klassischen PDFs (xref-Tabelle, notfalls Scan). */
+/** Reads all objects of a classic PDF (xref table, scan as a last resort). */
 export function parsePdf(bytes) {
   const s = latin1(bytes);
   if (!s.startsWith("%PDF-")) throw new Unsupported("parse", "header");
@@ -191,7 +191,7 @@ export function parsePdf(bytes) {
     offsets.clear();
     trailer = null;
   }
-  if (!trailer) { // Notfall: Objekte suchen
+  if (!trailer) { // last resort: search for objects
     const re = /(?:^|[\r\n])(\d+)\s+(\d+)\s+obj\b/g;
     let m;
     while ((m = re.exec(s))) offsets.set(Number(m[1]), m.index + (m[0].length - m[0].trimStart().length));
@@ -241,7 +241,7 @@ export function parsePdf(bytes) {
   return { objs, trailer, version: s.slice(5, 8) };
 }
 
-// ---------- Datei schreiben ----------
+// ---------- Write file ----------
 const fmtNum = (v) => {
   if (Number.isInteger(v)) return String(v);
   if (!Number.isFinite(v)) return "0";
@@ -264,7 +264,7 @@ function ser(v) {
   throw new Error("ser");
 }
 
-/** UTF-16BE-Hexstring fuer Textfelder (Titel usw.). */
+/** UTF-16BE hex string for text fields (title etc.). */
 function textStr(str) {
   let h = "FEFF";
   for (const ch of String(str)) {
@@ -275,7 +275,7 @@ function textStr(str) {
   return new PRaw(`<${h.toUpperCase()}>`);
 }
 
-// ---------- Kompression ----------
+// ---------- Compression ----------
 async function pipe(bytes, stream) {
   const s = new Blob([bytes]).stream().pipeThrough(stream);
   return new Uint8Array(await new Response(s).arrayBuffer());
@@ -286,7 +286,7 @@ async function inflate(b) {
   catch { throw new Unsupported("filter", "FlateDecode (defekt)"); }
 }
 
-/** Dekodiert einen Strom (nur ohne Filter oder FlateDecode ohne Predictor). */
+/** Decodes a stream (only without filter or FlateDecode without predictor). */
 async function decodeStream(st) {
   let f = st.dict.get("Filter");
   if (Array.isArray(f)) { if (f.length > 1) throw new Unsupported("filter", f.map((x) => x.n).join("+")); f = f[0]; }
@@ -298,7 +298,7 @@ async function decodeStream(st) {
   return inflate(st.data);
 }
 
-// ---------- Farbumrechnung (lcms) ----------
+// ---------- Color conversion (lcms) ----------
 const SIG_RGB = 0x52474220, SIG_GRAY = 0x47524159, SIG_CMYK = 0x434d594b;
 const FLAG_BPC = 0x2000;
 
@@ -311,12 +311,12 @@ class Colors {
     this.flags = o.bpc === false ? 0 : FLAG_BPC;
     this.neutralK = !!o.neutralK;
     this.overrides = o.overrides || null;
-    this.profiles = new Map(); // key -> handle (eigene)
+    this.profiles = new Map(); // key -> handle (own)
     this.xf = new Map(); // key -> { dbl, u8 }
     this.cache = new Map();
     this.kTable = null;
   }
-  /** Quelle: "srgb" oder ICC-Bytes eines eingebetteten Profils (key = Objektnummer). */
+  /** Source: "srgb" or ICC bytes of an embedded profile (key = object number). */
   source(key, iccBytes) {
     if (key === "srgb" || this.profiles.has(key)) return key;
     const l = this.l;
@@ -339,7 +339,7 @@ class Colors {
     this.xf.set(src, t);
     return t;
   }
-  /** RGB 0..1 -> CMYK 0..1 (Overrides, optional nur K bei Grau, sonst Profil). */
+  /** RGB 0..1 -> CMYK 0..1 (overrides, optionally K only for gray, otherwise profile). */
   cmyk(src, r, g, b) {
     const key = `${src}|${r}|${g}|${b}`;
     let c = this.cache.get(key);
@@ -363,8 +363,8 @@ class Colors {
     return c;
   }
   /**
-   * Graustufe -> nur K: K so waehlen, dass die Helligkeit (L*) passt. Skala wie Tiefenkompensierung:
-   * Weiss = Papier (K 0), Schwarz = K 100.
+   * Grayscale -> K only: pick K so that the lightness (L*) matches. Scale like black point compensation:
+   * white = paper (K 0), black = K 100.
    */
   grayK(src, v) {
     if (v >= 1) return 0;
@@ -398,7 +398,7 @@ class Colors {
     }
     return 1;
   }
-  /** 8-bit-Transformation fuer Bilder. */
+  /** 8-bit transform for images. */
   imageXf(src) { return this.transforms(src).u8; }
   free() {
     const l = this.l;
@@ -409,7 +409,7 @@ class Colors {
   }
 }
 
-// ---------- Umschreiben ----------
+// ---------- Rewriting ----------
 const n4 = (v) => fmtNum(Math.round(v * 1e4) / 1e4);
 
 class Converter {
@@ -417,8 +417,8 @@ class Converter {
     this.pdf = pdf;
     this.colors = colors;
     this.opts = opts;
-    this.done = new Set(); // bearbeitete Objekte (Formulare, Bilder, Shadings, Pattern, Fonts)
-    this.newStreams = []; // Promises fuer Kompression
+    this.done = new Set(); // processed objects (forms, images, shadings, patterns, fonts)
+    this.newStreams = []; // promises for compression
     this.notes = new Set();
     this.transparency = false;
   }
@@ -427,14 +427,14 @@ class Converter {
     while (v instanceof PRef) { v = this.pdf.objs.get(v.n) ?? null; if (++guard > 32) throw new Unsupported("parse", "ref loop"); }
     return v;
   }
-  key(v) { return v instanceof PRef ? "o" + v.n : v; } // Objektnummer oder das Objekt selbst
+  key(v) { return v instanceof PRef ? "o" + v.n : v; } // object number or the object itself
   res(resources, cat, name) {
     const r = this.get(resources);
     const d = r && this.get(r.get(cat));
     return d ? d.get(name) : undefined;
   }
 
-  /** Farbraum einordnen: { kind: "rgb"|"gray"|"cmyk"|"pattern"|"indexed", src, ... } */
+  /** Classify color space: { kind: "rgb"|"gray"|"cmyk"|"pattern"|"indexed", src, ... } */
   space(cs, resources) {
     if (cs instanceof PName) {
       switch (cs.n) {
@@ -478,7 +478,7 @@ class Converter {
     return sp.src;
   }
 
-  /** Inhaltsstrom umschreiben. state: { fill, stroke } als Farbraum-Beschreibungen. */
+  /** Rewrite content stream. state: { fill, stroke } as color space descriptions. */
   async content(text, resources, inherited) {
     const lx = new Lexer(text);
     const edits = [];
@@ -545,7 +545,7 @@ class Converter {
     return out + text.slice(last);
   }
 
-  /** Strom mit Inhalt neu schreiben (deflate). */
+  /** Rewrite stream with content (deflate). */
   async rewriteStream(st, text) {
     st.data = await deflate(toBytes(text));
     st.dict.set("Filter", new PName("FlateDecode"));
@@ -553,7 +553,7 @@ class Converter {
     st.dict.set("Length", st.data.length);
   }
 
-  /** Formular-XObject oder Kachelmuster: eigenen Inhalt umschreiben. */
+  /** Form XObject or tiling pattern: rewrite its own content. */
   async formLike(ref, parentRes, gs) {
     const k = this.key(ref);
     if (this.done.has(k)) return;
@@ -567,7 +567,7 @@ class Converter {
     if (out !== null) await this.rewriteStream(st, out);
   }
 
-  /** Transparenzgruppe: Mischfarbraum auf CMYK setzen bzw. bei Luminanz-Masken auf RGB lassen. */
+  /** Transparency group: set blend color space to CMYK or leave it as RGB for luminosity masks. */
   group(dict, lumMask) {
     const g = this.get(dict.get("Group"));
     if (!isDict(g) || !isName(this.get(g.get("S")), "Transparency")) return;
@@ -606,7 +606,7 @@ class Converter {
     const gst = this.get(gref);
     if (!(gst instanceof PStream)) return;
     if (isName(kind, "Luminosity")) {
-      // Maske wirkt nur als Deckkraft: Inhalt bleibt RGB, damit die Luminanz exakt gleich bleibt
+      // Mask only acts as opacity: content stays RGB so the luminosity stays exactly the same
       this.group(gst.dict, true);
       this.notes.add("rgbMask");
       return;
@@ -647,7 +647,7 @@ class Converter {
     throw new Unsupported("pattern", String(type));
   }
 
-  // ----- Verlaeufe -----
+  // ----- Gradients -----
   evalFn(fnRef, x) {
     const f = this.get(fnRef);
     const d = f instanceof PStream ? f.dict : f;
@@ -693,7 +693,7 @@ class Converter {
     let fn = sh.get("Function");
     if (Array.isArray(this.get(fn))) throw new Unsupported("shading", "Funktionsliste");
     const dom = (this.get(sh.get("Domain")) || [0, 1]).map((v) => this.get(v));
-    // Stuetzstellen: Grenzen der Teilfunktionen plus gleichmaessiges Raster, damit der CMYK-Verlauf dem RGB-Verlauf folgt
+    // Sample points: boundaries of the sub-functions plus a uniform grid so the CMYK gradient follows the RGB gradient
     const pts = new Set();
     const SEG = 16;
     for (let i = 0; i <= SEG; i++) pts.add(dom[0] + ((dom[1] - dom[0]) * i) / SEG);
@@ -702,7 +702,7 @@ class Converter {
     if (isDict(fdict) && this.get(fdict.get("FunctionType")) === 3) for (const b of this.get(fdict.get("Bounds")) || []) pts.add(this.get(b));
     const xs = [...pts].sort((a, b) => a - b);
     const sample = (x) => { const c = this.evalFn(fn, x); if (c.length !== 3) throw new Unsupported("shading", "Komponenten"); return this.colors.cmyk(src, ...c.map((v) => Math.min(1, Math.max(0, v)))); };
-    // An Grenzen (Bounds) beide Seiten getrennt auswerten, damit harte Stopps erhalten bleiben
+    // Evaluate both sides separately at bounds so hard stops are preserved
     const funcs = [], bounds = [], encode = [];
     for (let i = 0; i < xs.length - 1; i++) {
       const a = xs[i], b = xs[i + 1];
@@ -719,7 +719,7 @@ class Converter {
     if (Array.isArray(bg)) sh.set("Background", this.colors.cmyk(src, ...bg.map((v) => this.get(v))).map((v) => Math.round(v * 1e4) / 1e4));
   }
 
-  // ----- Bilder -----
+  // ----- Images -----
   async image(ref) {
     const k = this.key(ref);
     if (this.done.has(k)) return;
@@ -728,7 +728,7 @@ class Converter {
     const d = st.dict;
     if (this.get(d.get("ImageMask")) === true) return;
     const csv = d.get("ColorSpace");
-    if (csv === undefined) { // JPX bringt den Farbraum selbst mit
+    if (csv === undefined) { // JPX brings its own color space
       throw new Unsupported("image", "ohne Farbraum");
     }
     const sp = this.space(csv, undefined);
@@ -778,13 +778,13 @@ class Converter {
   }
 }
 
-// ---------- Seitenaufbau ----------
+// ---------- Page layout ----------
 
 /**
- * Berechnet die Ausgabeseite in Punkt.
- * srcW/srcH: Groesse der Penpot-Seite (pt). opt.mode:
- *  "board": Board enthaelt Beschnitt boardBleed (pt) rundum; crop = Beschnitt abschneiden.
- *  "fit": Endformat trimW x trimH (pt), Beschnitt bleed {t,r,b,l} (pt) wird gespiegelt, fit "contain"|"cover".
+ * Computes the output page in points.
+ * srcW/srcH: size of the Penpot page (pt). opt.mode:
+ *  "board": board contains bleed boardBleed (pt) all around; crop = cut off bleed.
+ *  "fit": trim size trimW x trimH (pt), bleed {t,r,b,l} (pt) is mirrored, fit "contain"|"cover".
  */
 export function vectorLayout(srcW, srcH, opt) {
   if (opt.mode === "board") {
@@ -804,7 +804,7 @@ export function vectorLayout(srcW, srcH, opt) {
   const g = pdfGeometry({ width: trimW + bleed.l + bleed.r, height: trimH + bleed.t + bleed.b, dpi: 72, bleed, cropMarks: !!opt.cropMarks });
   const s = opt.fit === "cover" ? Math.max(trimW / srcW, trimH / srcH) : Math.min(trimW / srcW, trimH / srcH);
   let sx = s, sy = s, w = srcW * s, h = srcH * s;
-  // wie fitImage: bis 0,75 pt (1 px) Abweichung exakt fuellen
+  // like fitImage: fill exactly up to 0.75 pt (1 px) deviation
   if (Math.abs(w - trimW) <= 0.75 && Math.abs(h - trimH) <= 0.75) { sx = trimW / srcW; sy = trimH / srcH; w = trimW; h = trimH; }
   const [x0, y0] = g.trim;
   return { g, trimW, trimH, inner: [sx, 0, 0, sy, (trimW - w) / 2, (trimH - h) / 2], origin: [x0, y0], bleed, mirror: true };
@@ -821,15 +821,15 @@ function cropMarkOps(g) {
   return c + "Q\n";
 }
 
-/** Bildet (Rect) auf Seitenoperatoren ab. */
+/** Maps (Rect) to page operators. */
 const rect = (x0, y0, x1, y1) => `${fmtNum(x0)} ${fmtNum(y0)} ${fmtNum(x1 - x0)} ${fmtNum(y1 - y0)} re W n\n`;
 const cm = (m) => m.map(fmtNum).join(" ") + " cm\n";
 
 /**
- * Hauptfunktion. pdfBytes: Uint8Array aus penpot shape.export({ type: "pdf" }).
- * opts: { lcms, srgb, dst (Profil-Handle), icc (Bytes), iccName, intent, bpc, neutralK, overrides (Map rgbInt -> Uint8Array(4) 0..255),
- *         layout (siehe vectorLayout), title, decodeImage(bytes, mime) -> { data: RGBA, width, height } }
- * Rueckgabe: { ok: true, blob, notes: string[] } oder { ok: false, reason, detail }
+ * Main function. pdfBytes: Uint8Array from penpot shape.export({ type: "pdf" }).
+ * opts: { lcms, srgb, dst (profile handle), icc (bytes), iccName, intent, bpc, neutralK, overrides (Map rgbInt -> Uint8Array(4) 0..255),
+ *         layout (see vectorLayout), title, decodeImage(bytes, mime) -> { data: RGBA, width, height } }
+ * Returns: { ok: true, blob, notes: string[] } or { ok: false, reason, detail }
  */
 export async function convertPdf(pdfBytes, opts) {
   const colors = new Colors(opts);
@@ -850,7 +850,7 @@ async function convertInner(pdfBytes, opts, colors) {
   const root = get(pdf.trailer.get("Root"));
   if (!isDict(root)) throw new Unsupported("parse", "Root");
 
-  // Erste Seite, geerbte Attribute einsammeln
+  // First page, collect inherited attributes
   const inh = {};
   let node = get(root.get("Pages"));
   let pages = 0;
@@ -870,7 +870,7 @@ async function convertInner(pdfBytes, opts, colors) {
   const [bx0, by0, bx1, by1] = [Math.min(box[0], box[2]), Math.min(box[1], box[3]), Math.max(box[0], box[2]), Math.max(box[1], box[3])];
   const srcW = bx1 - bx0, srcH = by1 - by0;
 
-  // Inhalt der Seite (ein oder mehrere Stroeme) zusammenfuegen
+  // Join the page content (one or more streams)
   let contents = get(page.get("Contents"));
   contents = contents == null ? [] : contents instanceof PStream ? [contents] : contents.map(get);
   const parts = [];
@@ -888,14 +888,14 @@ async function convertInner(pdfBytes, opts, colors) {
   await conv.rewriteStream(srcForm, newText ?? pageText);
   const srcRef = add(srcForm);
 
-  // Seite aufbauen
+  // Build page
   const L = vectorLayout(srcW, srcH, opts.layout || { mode: "board", boardBleed: 0 });
   const g = L.g;
   const xobj = new Map([["Src", srcRef]]);
   let content = "", pageRes;
   const toOrigin = [1, 0, 0, 1, -bx0, -by0];
   if (L.mirror) {
-    // Endformat als eigenes Formular (weiss hinterlegt, Quelle eingepasst), Beschnitt durch gespiegelte Kopien
+    // Trim size as its own form (white backing, source fitted), bleed via mirrored copies
     const { trimW: tw, trimH: th } = L;
     const inner = `q\n0 0 ${fmtNum(tw)} ${fmtNum(th)} re W n\n0 0 0 0 k\n0 0 ${fmtNum(tw)} ${fmtNum(th)} re f\n${cm(L.inner)}${cm(toOrigin)}/Src Do\nQ\n`;
     const trimForm = new PStream(new Map([["Type", new PName("XObject")], ["Subtype", new PName("Form")], ["BBox", [0, 0, tw, th]], ["Resources", new Map([["XObject", xobj]])]]), null);
@@ -922,7 +922,7 @@ async function convertInner(pdfBytes, opts, colors) {
   await conv.rewriteStream(contentStream, content);
   const contentRef = add(contentStream);
 
-  // Ausgabeprofil als OutputIntent
+  // Output profile as OutputIntent
   const iccData = await deflate(opts.icc);
   const iccRef = add(new PStream(new Map([["N", 4], ["Alternate", new PName("DeviceCMYK")], ["Filter", new PName("FlateDecode")], ["Length", iccData.length]]), iccData));
   const pagesRef = new PRef(next++);
@@ -946,7 +946,7 @@ async function convertInner(pdfBytes, opts, colors) {
   return { ok: true, blob, notes };
 }
 
-/** Schreibt nur die von Root und Info erreichbaren Objekte (alte Seite, Strukturbaum usw. entfallen). */
+/** Writes only the objects reachable from Root and Info (old page, structure tree etc. are dropped). */
 function writePdf(objs, rootRef, infoRef) {
   const keep = new Set();
   const walk = (v) => {
@@ -957,7 +957,7 @@ function writePdf(objs, rootRef, infoRef) {
   };
   walk(rootRef); walk(infoRef);
   const nums = [...keep].sort((a, b) => a - b);
-  // Kompakt neu nummerieren
+  // Renumber compactly
   const map = new Map(nums.map((n, i) => [n, i + 1]));
   const remap = (v) => {
     if (v instanceof PRef) return map.has(v.n) ? new PRef(map.get(v.n)) : null;
@@ -997,7 +997,7 @@ function writePdf(objs, rootRef, infoRef) {
   return new Blob(parts, { type: "application/pdf" });
 }
 
-/** JPEG im Browser dekodieren (ohne Farbmanagement, Rohwerte wie im PDF). */
+/** Decode JPEG in the browser (without color management, raw values as in the PDF). */
 export async function browserDecodeImage(bytes, mime) {
   const bmp = await createImageBitmap(new Blob([bytes], { type: mime }), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   try {

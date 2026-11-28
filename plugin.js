@@ -1,11 +1,11 @@
-// Laeuft in der Penpot-Sandbox: liefert Auswahl, Farben sowie PNG- und PDF-Exporte an die Oberflaeche.
+// Runs in the Penpot sandbox: delivers selection, colors and PNG and PDF exports to the UI.
 const ROOT_ID = "00000000-0000-0000-0000-000000000000";
-const PREVIEW_MAX = 1400; // laengste Kante der Vorschau in Pixeln
-const HIRES_MAX = 4096; // Obergrenze fuer die grosse Ansicht
-const HIRES_PX = 16e6; // hoechstens 16 MP (Speicher und Rechenzeit der Vorschau)
+const PREVIEW_MAX = 1400; // longest edge of the preview in pixels
+const HIRES_MAX = 4096; // upper limit for the large view
+const HIRES_PX = 16e6; // at most 16 MP (memory and compute time of the preview)
 const WIN = { width: 900, height: 800 };
 const MAX_COLORS = 24;
-const DATA_KEY = "cmyk-export-v1"; // Plugin-Daten am Top-Level-Board (Einstellungen pro Board)
+const DATA_KEY = "cmyk-export-v1"; // plugin data on the top-level board (settings per board)
 const MAX_DATA = 8000;
 
 const later = typeof setTimeout === "function" ? setTimeout : (fn) => { fn(); return 0; };
@@ -36,7 +36,7 @@ function getTarget() {
   return state.wholeBoard ? topLevel(sel[0]) : sel[0];
 }
 
-// Nur deckende Volltonfarben: nur die landen 1:1 als RGB-Pixel im Export
+// Only opaque solid colors: only these end up 1:1 as RGB pixels in the export
 function collectColors(shape, out, depth = 0) {
   if (!shape || out.size >= MAX_COLORS || depth > 30) return;
   const solid = (c, o) => typeof c === "string" && (o === undefined || o === null || o >= 1);
@@ -66,7 +66,7 @@ async function sendPreview() {
     const info = describe(target);
     const board = topLevel(target);
     let saved = "";
-    try { saved = String(board.getPluginData(DATA_KEY) || ""); } catch { /* keine Daten lesbar */ }
+    try { saved = String(board.getPluginData(DATA_KEY) || ""); } catch { /* no data readable */ }
     penpot.ui.sendMessage({ type: "selection", target: info, colors: [...colors].slice(0, MAX_COLORS), boardId: board.id, boardName: String(board.name || ""), saved });
     const max = state.previewMax;
     const area = Math.max(1, info.width * info.height);
@@ -104,18 +104,18 @@ async function handleExport(msg) {
   if (!target || target.id !== msg.id) return fail("Die Auswahl hat sich geändert. Bitte erneut exportieren.", "selectionChanged");
   const hidden = msg.hideGuides ? hideGuides(target) : [];
   try {
-    // "pdf": Vektor-PDF (RGB) aus Penpot, die Oberflaeche rechnet es nach CMYK um
+    // "pdf": vector PDF (RGB) from Penpot, the UI converts it to CMYK
     const bytes = await target.export(msg.format === "pdf" ? { type: "pdf" } : { type: "png", scale });
     penpot.ui.sendMessage({ type: "export-result", reqId, bytes });
   } catch (e) {
     fail(errText(e));
   } finally {
-    for (const s of hidden) { try { s.hidden = false; } catch { /* Ebene weg */ } }
+    for (const s of hidden) { try { s.hidden = false; } catch { /* layer gone */ } }
   }
 }
 
-// ponytail: Erkennung nur über den Ebenennamen, reicht für Vorlagen mit benannten Hilfsebenen
-const GUIDE_NAME = /^(beschnitt|beschnittzugabe|sicherheitsabstand|hilfslinien?|bleed|safe ?area|safety ?margin|guides?)$/i;
+// ponytail: detection by layer name only, enough for templates with named helper layers
+const GUIDE_NAME = /^(beschnitt|beschnittzugabe|sicherheitsabstand|hilfslinien?|hilfsebenen?|bleed( ?(area|zone))?|safe ?(area|zone)|safety ?(margin|zone)|trim ?(line|box)?|guides?|guide ?layers?)$/i;
 function hideGuides(root) {
   const out = [];
   const walk = (s) => {
@@ -124,11 +124,11 @@ function hideGuides(root) {
       else walk(c);
     }
   };
-  try { walk(root); } catch { /* keine Kinder lesbar */ }
+  try { walk(root); } catch { /* no children readable */ }
   return out;
 }
 
-// Schreibt nur Plugin-Daten, am Design aendert sich nichts
+// Writes plugin data only, the design stays unchanged
 function saveBoardData(msg) {
   const reply = (ok, message, empty, code) => penpot.ui.sendMessage({ type: "saved", boardId: msg.boardId, ok, message, empty, code });
   try {
@@ -147,7 +147,7 @@ function saveBoardData(msg) {
 }
 
 penpot.on("selectionchange", () => { watchTarget(); schedule(150); });
-// shapechange greift nur fuer das beobachtete Element selbst, Aenderungen an Kindern kommen ueber contentsave
+// shapechange only fires for the observed element itself, changes to children arrive via contentsave
 penpot.on("contentsave", () => schedule());
 penpot.on("themechange", (theme) => penpot.ui.sendMessage({ type: "theme", theme }));
 
@@ -159,7 +159,7 @@ penpot.ui.onMessage((msg) => {
       if (msg.type === "ready") penpot.ui.sendMessage({ type: "caps", resize: typeof penpot.ui.resize === "function" });
       state.ready = true;
       state.wholeBoard = msg.wholeBoard !== false;
-      watchedId = undefined; // Listener neu setzen
+      watchedId = undefined; // re-register listener
       watchTarget();
       schedule(50);
       break;
@@ -173,7 +173,7 @@ penpot.ui.onMessage((msg) => {
       break;
     }
     case "resize":
-      // Penpot klemmt auf die Fenstergroesse minus Rand, darum grosszuegig anfragen
+      // Penpot clamps to the window size minus margin, so request generously
       if (typeof penpot.ui.resize === "function") {
         if (msg.big) penpot.ui.resize(4000, 3000);
         else penpot.ui.resize(WIN.width, WIN.height);

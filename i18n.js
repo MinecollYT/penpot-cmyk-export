@@ -1,4 +1,4 @@
-// Texte der Oberflaeche (de/en). Platzhalter: {name}. Keine DOM-Zugriffe beim Import (auch in Node nutzbar).
+// UI texts (de/en). Placeholders: {name}. No DOM access on import (usable in Node too).
 export const STRINGS = {
   de: {
     "adv.dpi": "Auflösung",
@@ -404,7 +404,7 @@ export const STRINGS = {
 
 const KEY = "cmyk-export-lang";
 function initialLang() {
-  try { const v = globalThis.localStorage?.getItem(KEY); if (v === "de" || v === "en") return v; } catch { /* privat */ }
+  try { const v = globalThis.localStorage?.getItem(KEY); if (v === "de" || v === "en") return v; } catch { /* private mode */ }
   const nav = String(globalThis.navigator?.language || "en").toLowerCase();
   return nav.startsWith("de") ? "de" : "en";
 }
@@ -414,16 +414,16 @@ export const locale = () => (lang === "de" ? "de-DE" : "en-US");
 
 export function setLang(l) {
   lang = l === "de" ? "de" : "en";
-  try { globalThis.localStorage?.setItem(KEY, lang); } catch { /* privat */ }
+  try { globalThis.localStorage?.setItem(KEY, lang); } catch { /* private mode */ }
 }
 
-/** Text zum Schluessel, {platzhalter} aus params. Fehlt der Schluessel, wird er selbst zurueckgegeben. */
+/** Text for the key, {platzhalter} from params. If the key is missing, the key itself is returned. */
 export function t(key, params) {
   const s = STRINGS[lang][key] ?? STRINGS.de[key] ?? key;
   return params ? s.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m)) : s;
 }
 
-/** Setzt Texte (data-i18n) und Attribute (data-i18n-attr="aria-label:key;title:key2") im Dokument. */
+/** Sets texts (data-i18n) and attributes (data-i18n-attr="aria-label:key;title:key2") in the document. */
 export function applyI18n(root = document) {
   root.documentElement && (root.documentElement.lang = lang);
   for (const e of root.querySelectorAll("[data-i18n]")) e.textContent = t(e.dataset.i18n);
