@@ -35,3 +35,7 @@ Penpot on HTTPS needs the plugin on HTTPS too.
 - ICC profiles: see [profiles/LICENSES.md](profiles/LICENSES.md). The profiles are not covered by this repository's license.
 
 Made by [Jonas Leiner](https://github.com/MinecollYT).
+
+## License
+
+MIT with Commons Clause: free to use, modify and share, also commercially, but you may not sell the plugin or a service whose value mainly comes from it. See [LICENSE](LICENSE).
