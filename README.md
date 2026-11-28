@@ -18,6 +18,13 @@ Inspired by the Figma plugin [CMYK Exporter](https://www.figma.com/community/plu
 
 ## Install
 
+1. In Penpot open the plugin manager (`Ctrl+Alt+P`).
+2. Enter `https://minecollyt.github.io/penpot-cmyk-export/manifest.json` and click Install.
+
+Your designs are not uploaded anywhere: all conversion runs in your browser, GitHub Pages only serves the plugin files.
+
+### Self-hosting
+
 The plugin is a static site. Penpot loads it from a `manifest.json` URL.
 
 1. Host it, e.g. with Docker:
