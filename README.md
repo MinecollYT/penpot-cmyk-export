@@ -1,4 +1,8 @@
+<img src="icon.svg" width="64" height="64" alt="">
+
 # CMYK Export for Penpot
+
+![CMYK Export cover](docs/cover.png)
 
 Penpot plugin for print-ready exports. Soft proof with ICC print profiles, gamut and ink coverage warnings, export as CMYK PDF (vector) or CMYK TIFF with bleed and crop marks. UI in English and German.
 
