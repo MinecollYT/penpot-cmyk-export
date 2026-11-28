@@ -1,5 +1,3 @@
-<img src="icon.svg" width="64" height="64" alt="">
-
 # CMYK Export for Penpot
 
 ![CMYK Export cover](docs/cover.png)
@@ -43,3 +41,7 @@ Made by [Jonas Leiner](https://github.com/MinecollYT).
 ## License
 
 MIT with Commons Clause: free to use, modify and share, also commercially, but you may not sell the plugin or a service whose value mainly comes from it. See [LICENSE](LICENSE).
+
+## AI Disclaimer
+
+This plugin was made with claude but was tested by a normal human :)
